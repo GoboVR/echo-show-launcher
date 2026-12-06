@@ -201,20 +201,32 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         val inbox = this.inbox
         _ui.value = VoiceUi(VoicePhase.LISTENING)
         chime(true); delay(250)
-        srv.send(90, PbWriter().bool(1, true).str(2, conversationId ?: "").varint(3, 1).str(5, wakePhrase))
+        srv.send(90, PbWriter().bool(1, true).str(2, conversationId ?: "").varint(3, 0).msg(4, PbWriter().float32(3, 1.0f)).str(5, wakePhrase))   // field 4: audio settings; volume_multiplier must be 1.0 (unset = 0.0 = silence on HA 2026.12)
         val first = withTimeoutOrNull(5000) { inbox.receive() } ?: throw IllegalStateException("Home Assistant didn't answer")
         if (first is In.Response && first.error) throw IllegalStateException("Home Assistant couldn't start the assistant")
 
         val micOpen = java.util.concurrent.atomic.AtomicBoolean(true)
         val endpointer = if (conversationId != null) Endpointer(noSpeechTimeoutMs = 4500) else Endpointer()
         lateinit var streamer: AudioCapture.Listener
+        var nFrames = 0
+        var agcPeak = 0.05f
         fun closeMic() { if (micOpen.compareAndSet(true, false)) { mic.remove(streamer); srv.send(106, PbWriter().bool(2, true)) } }
         streamer = AudioCapture.Listener { frame, rms ->
             if (!micOpen.get()) return@Listener
             if (audio.isMicrophoneMute) { closeMic(); return@Listener }
-            val b = ByteArray(frame.size * 2); for (i in frame.indices) { b[2 * i] = frame[i].toByte(); b[2 * i + 1] = (frame[i].toInt() shr 8).toByte() }
+            // Speech-to-text needs a healthy level (it answers "You" to quiet speech): scale each frame towards a steady peak.
+            var fp = 0; for (x in frame) { val a = if (x < 0) -x.toInt() else x.toInt(); if (a > fp) fp = a }
+            agcPeak = maxOf(fp / 32768f, agcPeak * 0.98f)
+            val g = (0.4f / agcPeak).coerceIn(1f, 10f)
+            val b = ByteArray(frame.size * 2)
+            for (i in frame.indices) { val v = (frame[i] * g).toInt().coerceIn(-32768, 32767); b[2 * i] = v.toByte(); b[2 * i + 1] = (v shr 8).toByte() }
             srv.send(106, PbWriter().bytes(1, b))
-            when (endpointer.feed(rms)) { Endpointer.Result.CONTINUE -> {}; else -> closeMic() }
+            nFrames++
+            val res = endpointer.feed(rms)
+            if (res != Endpointer.Result.CONTINUE) {
+                Log.i(TAG, "turn audio: $res after ${nFrames * 80} ms, peak level %.3f, speech started=${endpointer.speechStarted}, threshold %.3f, noise floor %.3f".format(endpointer.peak, endpointer.threshold, endpointer.noiseFloor))
+                closeMic()
+            }
         }
         mic.add(streamer)
 
