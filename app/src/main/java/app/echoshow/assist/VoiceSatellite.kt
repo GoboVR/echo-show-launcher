@@ -201,7 +201,7 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         val inbox = this.inbox
         _ui.value = VoiceUi(VoicePhase.LISTENING)
         chime(true); delay(250)
-        srv.send(90, PbWriter().bool(1, true).str(2, conversationId ?: "").varint(3, 0).msg(4, PbWriter().float32(3, 1.0f)).str(5, wakePhrase))   // field 4: audio settings; volume_multiplier must be 1.0 (unset = 0.0 = silence on HA 2026.12)
+        srv.send(90, PbWriter().bool(1, true).str(2, conversationId ?: "").varint(3, 0).msg(4, PbWriter().varint(1, 2).varint(2, 31).float32(3, 1.0f)).str(5, wakePhrase))   // field 4: audio settings: noise suppression 2, auto gain 31 dBFS, volume_multiplier 1.0 (unset = 0.0 = silence on HA 2026.12)
         val first = withTimeoutOrNull(5000) { inbox.receive() } ?: throw IllegalStateException("Home Assistant didn't answer")
         if (first is In.Response && first.error) throw IllegalStateException("Home Assistant couldn't start the assistant")
 

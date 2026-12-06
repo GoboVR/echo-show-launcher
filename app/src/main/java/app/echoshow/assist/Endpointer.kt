@@ -17,7 +17,9 @@ class Endpointer(
     private val frameMs: Int = 80,
     private val calibrationFrames: Int = 4,
     private val startFrames: Int = 2,
-    private val endSilenceMs: Int = 1000,
+    private val endSilenceMs: Int = 700,
+    /** A command never runs longer than this once speech started (people talking nearby can't keep it open). */
+    private val maxSpeechMs: Int = 8000,
     private val noSpeechTimeoutMs: Int = 7000,
     private val minThreshold: Float = 0.012f,
     private val maxThreshold: Float = 0.08f,
@@ -56,6 +58,7 @@ class Endpointer(
         }
 
         speechMs += frameMs
+        if (speechMs >= maxSpeechMs) return Result.END_OF_SPEECH
         // Hysteresis: trailing-off syllables are quieter than onsets.
         if (rms < threshold * 0.7f) {
             silenceMs += frameMs

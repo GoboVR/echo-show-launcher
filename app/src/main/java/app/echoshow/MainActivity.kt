@@ -82,6 +82,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Volume buttons: change the media volume ourselves and show our own slider (no Android volume popup). */
+    /**
+     * The mute button is mapped to BUTTON_16 in Generic.kl (so it no longer sleeps the screen). Android treats gamepad
+     * buttons as "press the focused item", which clicked the Wi-Fi/power corner; swallow it here.
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_16) true else super.dispatchKeyEvent(event)
+
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
         if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
             VolumeControl.step(if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)
