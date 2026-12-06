@@ -1,0 +1,5 @@
+service camcover /system/bin/camcover.sh
+    class late_start
+    user root
+    group root input
+    seclabel u:r:su:s0

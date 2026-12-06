@@ -1,0 +1,94 @@
+package app.echoshow
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.SecureRandom
+import java.util.Locale
+
+data class TileCfg(val entity: String, val label: String, val emoji: String)
+
+/** Everything a user can configure. It lives only on the device (SharedPreferences); nothing personal is in the code. */
+data class AppConfig(
+    /** Enabled page ids; null = all that can work. */
+    val pages: List<String>? = null,
+    val tiles: List<TileCfg> = emptyList(),
+    /** Home Assistant calendar entity ids to show. */
+    val calendars: List<String> = emptyList(),
+    val tempF: Boolean = Locale.getDefault().country == "US",
+    /** Manual weather location; null = use Home Assistant's home zone. */
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val hiddenApps: Set<String> = DEFAULT_HIDDEN_APPS,
+    val closeOtherApps: Boolean = true,
+)
+
+/** Stock system apps that are rarely useful on a Show (hidden from the Apps page, not uninstalled). */
+val DEFAULT_HIDDEN_APPS = setOf(
+    "com.android.contacts", "com.android.documentsui", "com.android.gallery3d",
+    "org.lineageos.audiofx", "org.lineageos.eleven", "org.lineageos.etar", "org.lineageos.recorder",
+)
+
+enum class Page(val id: String, val label: String) {
+    HOME("home", "Home (clock)"), TIMERS("timers", "Timers & alarms"), SCORES("scores", "Sports scores (needs Home Assistant)"),
+    WEATHER("weather", "Weather"), CALENDAR("calendar", "Calendar (needs Home Assistant)"),
+    CONTROLS("controls", "Controls (needs Home Assistant)"), APPS("apps", "Apps"), BROWSER("browser", "Browser"),
+}
+
+/** Pages that are enabled and can actually work with the current setup. */
+fun pagesFor(c: AppConfig, haConfigured: Boolean): List<Page> = Page.values().filter { p ->
+    p == Page.HOME || ((c.pages == null || p.id in c.pages) && when (p) {
+        Page.SCORES, Page.CALENDAR, Page.CONTROLS -> haConfigured
+        Page.WEATHER -> haConfigured || c.lat != null
+        else -> true
+    })
+}
+
+object ConfigStore {
+    private lateinit var app: Context
+    private val prefs get() = app.getSharedPreferences("config", Context.MODE_PRIVATE)
+    private val _config = MutableStateFlow(AppConfig())
+    val config: StateFlow<AppConfig> = _config
+
+    @Synchronized
+    fun init(ctx: Context) {
+        if (this::app.isInitialized) return
+        app = ctx.applicationContext
+        _config.value = prefs.getString("json", null)?.let { runCatching { fromJson(JSONObject(it)) }.getOrNull() } ?: AppConfig()
+    }
+
+    @Synchronized
+    fun update(c: AppConfig) { _config.value = c; prefs.edit().putString("json", toJson(c).toString()).apply() }
+
+    /** 6-digit code shown on the Echo; the web setup page needs it so strangers on the LAN cannot change settings. */
+    @Synchronized
+    fun pairCode(): String = prefs.getString("pair", null) ?: newPairCode()
+
+    @Synchronized
+    fun newPairCode(): String = "%06d".format(SecureRandom().nextInt(1_000_000)).also { prefs.edit().putString("pair", it).apply() }
+
+    fun toJson(c: AppConfig): JSONObject = JSONObject()
+        .put("pages", c.pages?.let { JSONArray(it) } ?: JSONObject.NULL)
+        .put("tiles", JSONArray().also { a -> c.tiles.forEach { a.put(JSONObject().put("entity", it.entity).put("label", it.label).put("emoji", it.emoji)) } })
+        .put("calendars", JSONArray(c.calendars))
+        .put("tempF", c.tempF)
+        .put("lat", c.lat ?: JSONObject.NULL).put("lon", c.lon ?: JSONObject.NULL)
+        .put("hiddenApps", JSONArray(c.hiddenApps.toList()))
+        .put("closeOtherApps", c.closeOtherApps)
+
+    fun fromJson(j: JSONObject): AppConfig {
+        fun strs(a: JSONArray?) = a?.let { (0 until it.length()).map { i -> it.getString(i) } }
+        return AppConfig(
+            pages = if (j.isNull("pages")) null else strs(j.optJSONArray("pages")),
+            tiles = j.optJSONArray("tiles")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.map { TileCfg(it.getString("entity"), it.optString("label"), it.optString("emoji", "▫️")) } } ?: emptyList(),
+            calendars = strs(j.optJSONArray("calendars")) ?: emptyList(),
+            tempF = j.optBoolean("tempF", Locale.getDefault().country == "US"),
+            lat = if (j.isNull("lat") || !j.has("lat")) null else j.getDouble("lat"),
+            lon = if (j.isNull("lon") || !j.has("lon")) null else j.getDouble("lon"),
+            hiddenApps = strs(j.optJSONArray("hiddenApps"))?.toSet() ?: DEFAULT_HIDDEN_APPS,
+            closeOtherApps = j.optBoolean("closeOtherApps", true),
+        )
+    }
+}

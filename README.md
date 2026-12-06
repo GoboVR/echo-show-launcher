@@ -1,0 +1,89 @@
+# Echo Show Launcher
+
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![Platform: Android 11](https://img.shields.io/badge/platform-Android%2011%20(LineageOS%2018.1)-3DDC84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/made%20with-Kotlin-7F52B2?logo=kotlin&logoColor=white)
+![AI-assisted](https://img.shields.io/badge/AI--assisted-Claude%20Code-D97757?logo=claude&logoColor=white)
+![Last commit](https://img.shields.io/github/last-commit/GoboVR/echo-show-launcher)
+
+> [!WARNING]
+> **AI-assisted.** This project was written with an AI coding assistant and only lightly reviewed by a human.
+> It is a home-screen (launcher) app meant for an unlocked Echo Show 5 (2nd gen) running LineageOS 18.1. It can replace the device's home screen and load web pages,
+> so read the code first and try it on a spare device before you rely on it.
+
+> [!WARNING]
+> **Data use.** The Home panel streams 1080p aerial videos continuously, and they are very large (gigabytes per day). Only use it on an unlimited Wi-Fi plan. To turn the video off, long-press the Home panel and switch off "Aerial video background" (the screen then shows only the clock and uses no video data).
+
+A small, light launcher for an Echo Show 5 (960x480, 32-bit ARM, about 1 GB RAM). Swipe left/right between pages. Only the pages that can work with your setup are shown, and you can switch any of them off:
+
+1. **Home**: muted looping aerial videos with a big clock, running timers (with time left) and the next alarm. A light sensor picks day/dusk/night; at night the screen can go black with a dim red clock. A red bar shows at the top while the hardware mic-mute switch is on.
+2. **Timers and alarms**: quick timers (1/5/10/15/30 min or custom) and repeating alarms, set by touch. They ring with a looping sound and a full-screen Stop/Snooze screen, and survive reboots.
+3. **Scores** (needs Home Assistant): a card for every ESPN Team Tracker sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.
+4. **Weather**: current conditions, the next 24 hours and 5 days from Open-Meteo (no API key), for your Home Assistant home location or coordinates you enter.
+5. **Calendar** (needs Home Assistant): today and the next days from the Home Assistant calendars you choose.
+6. **Controls** (needs Home Assistant): big tiles for the lights, switches, scenes and scripts you choose (tap to toggle or run, long-press a light for brightness).
+7. **Apps**: every launchable app on the device, except the ones you hide.
+8. **Browser**: a small WebView browser with domain-level ad blocking (a bundled blocklist plus hiding of common empty ad slots). Pressing X asks whether to keep the tab (more RAM) or discard it.
+
+## Setup
+
+Nothing about your home is stored in the app's code: everything below is stored only on the device.
+
+1. Install the app and make it the home app (see Build).
+2. On the Echo, long-press the clock screen. The dialog shows an address like `http://192.168.1.50:8929` and a 6-digit code.
+3. Open that address on a phone or computer on the same network and enter the code. The setup page lets you:
+   - connect **Home Assistant** (its URL and a long-lived access token from your HA profile; the token is checked before it is saved),
+   - turn pages on or off,
+   - choose the **Controls** tiles from your Home Assistant lights, switches, scenes and scripts (names and emoji are editable),
+   - choose which Home Assistant **calendars** to show,
+   - set weather units and an optional manual location,
+   - hide apps from the Apps page.
+
+The setup code stops other devices on your network from changing the settings. The page and the code are plain HTTP on your LAN, so only use it on a network you trust.
+
+### Optional: push the Home Assistant link with adb instead
+
+Put `{"url":"http://HA_IP:8123","token":"<long-lived token>"}` in `/sdcard/Android/data/app.echoshow/files/ha.json` and restart the app. It is read once and deleted.
+
+### Voice and automations
+
+Once Home Assistant is linked, the Echo listens on the Home Assistant WebSocket for these events, so automations and voice sentences can control it:
+
+`echoshow_timer` (`seconds` or `minutes`, optional `label`), `echoshow_timer_cancel`, `echoshow_alarm` (`time: "HH:MM"`, optional `days` bitmask, `label`), `echoshow_stop`.
+
+Example sentence-trigger automation: `set a timer for {minutes} minutes` fires event `echoshow_timer` with `seconds: "{{ trigger.slots.minutes|int * 60 }}"`.
+
+### Timer/alarm HTTP API
+
+The app also runs a small HTTP server on port 8929 (no password: anyone on your LAN can use it, so never expose it to the internet):
+
+```
+GET /timer?seconds=300&label=pasta      (or minutes=5)
+GET /timer/cancel?id=<id>|all
+GET /alarm?time=07:30&days=weekdays&label=work   (days: mon,tue,... / weekdays / weekends / daily; omit for once)
+GET /alarm/delete?id=<id>      GET /alarm/enable?id=<id>&on=false
+GET /status                    GET /stop   (silence a ringing alarm)
+```
+
+## Build
+Android SDK (platform 35), JDK 17, Gradle wrapper included. Create `local.properties` with `sdk.dir=...`, then:
+```
+./gradlew assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+adb shell cmd package set-home-activity app.echoshow/.MainActivity   # optional: make it the home app
+```
+The release build is signed with the debug key (sideloading only).
+
+## Third-party data
+- `assets/aerial/*.json`: video lists in the format used by the AerialViews app (direct links to Apple and Amazon aerial videos; the videos belong to their owners and are streamed, not bundled).
+- `res/raw/apple_root_ca.pem`: Apple root CA, trusted only for `sylvan.apple.com` so Apple's video host works.
+- `assets/adblock/hosts.txt`: domains merged from the StevenBlack hosts list and the Peter Lowe ad server list, with parent-covered entries removed.
+
+## Root helpers (optional, needs `adb root` once)
+
+`device/` holds two tiny init services for a userdebug LineageOS build; install with `adb root && adb remount`, push `*.sh` to `/system/bin/` (chmod 755) and `*.rc` to `/system/etc/init/`, then reboot:
+
+- `camcover`: the Show's camera slider acts as a screen power switch (closed = screen off, open = on).
+- `closeapps`: when the launcher is shown, force-stops every other launchable app (the launcher writes the package list to `Android/data/app.echoshow/files/closeapps`). The Show has about 1 GB RAM.
+
+Also, to stop the mute button from sleeping the screen, change `key 116   POWER` to `key 116   F24` in `/system/usr/keylayout/Generic.kl`.

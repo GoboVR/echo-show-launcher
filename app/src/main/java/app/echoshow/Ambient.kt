@@ -1,0 +1,109 @@
+package app.echoshow
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.Calendar
+import kotlin.math.ln
+
+enum class Mode { DAY, DUSK, NIGHT }
+
+/** What the room's light means for the screen. */
+data class Ambient(
+    val lux: Float,
+    val mode: Mode,
+    /** 0.05..1.0 window brightness. */
+    val brightness: Float,
+    /** Clock colour: white by day, warm amber at dusk, dim red at night. */
+    val clockColor: Color,
+) {
+    companion object {
+        val Default = Ambient(200f, Mode.DAY, 1f, Color.White)
+    }
+}
+
+private val WHITE = Color(0xFFFFFFFF)
+private val AMBER = Color(0xFFFFC27A)
+private val RED = Color(0xFFD9442B)
+
+private fun colorFor(lux: Float): Color = when {
+    lux >= 150f -> WHITE
+    lux >= 25f -> lerp(AMBER, WHITE, (lux - 25f) / 125f)
+    lux >= 4f -> lerp(RED, AMBER, (lux - 4f) / 21f)
+    else -> RED
+}
+
+private fun brightnessFor(lux: Float): Float =
+    (0.05f + 0.95f * (ln(1f + lux) / ln(1f + 400f))).coerceIn(0.05f, 1f)
+
+/** Smooths the sensor and applies hysteresis so the mode does not flicker around a threshold. */
+private class Tracker {
+    private var smooth = -1f
+    private var mode = Mode.DAY
+
+    fun update(rawLux: Float): Ambient {
+        smooth = if (smooth < 0f) rawLux else smooth + 0.2f * (rawLux - smooth)
+        val lux = smooth
+        mode = when (mode) {
+            Mode.DAY -> if (lux < 40f) Mode.DUSK else Mode.DAY
+            Mode.DUSK -> when {
+                lux > 80f -> Mode.DAY
+                lux < 5f -> Mode.NIGHT
+                else -> Mode.DUSK
+            }
+            Mode.NIGHT -> if (lux > 12f) Mode.DUSK else Mode.NIGHT
+        }
+        return Ambient(lux, mode, brightnessFor(lux), colorFor(lux))
+    }
+}
+
+/**
+ * Flow of [Ambient] from the Show's light sensor. If a device has no light
+ * sensor, it falls back to a time-of-day guess so the app still dims at night.
+ */
+class AmbientLight(private val ctx: Context) {
+    val flow: Flow<Ambient> = callbackFlow {
+        val tracker = Tracker()
+        val sm = ctx.getSystemService(SensorManager::class.java)
+        val sensor = sm?.getDefaultSensor(Sensor.TYPE_LIGHT)
+        if (sm == null || sensor == null) {
+            launch {
+                while (isActive) {
+                    trySend(tracker.update(fallbackLux()))
+                    delay(60_000)
+                }
+            }
+            awaitClose { }
+        } else {
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(e: SensorEvent) {
+                    trySend(tracker.update(e.values[0]))
+                }
+
+                override fun onAccuracyChanged(s: Sensor?, accuracy: Int) = Unit
+            }
+            sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+            awaitClose { sm.unregisterListener(listener) }
+        }
+    }.conflate()
+
+    private fun fallbackLux(): Float {
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return when (h) {
+            in 7..18 -> 200f
+            in 19..21, 6 -> 30f
+            else -> 1f
+        }
+    }
+}

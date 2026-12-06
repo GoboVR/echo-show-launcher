@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Echo Show setup</title>
+<style>
+ body{font-family:system-ui,sans-serif;background:#101418;color:#e8edf2;margin:0;padding:16px;max-width:760px;margin:auto}
+ h1{font-weight:300} h2{margin-top:32px;border-bottom:1px solid #2a323b;padding-bottom:6px;font-weight:400}
+ input,select,button{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #3a4651;background:#1b2128;color:#e8edf2}
+ input[type=text],input[type=password],input[type=number]{width:100%;box-sizing:border-box;margin:4px 0}
+ button{cursor:pointer;background:#2e5e8c;border:0;margin:4px 4px 4px 0} button.sec{background:#2a323b}
+ label{display:block;margin:4px 0} .row{display:flex;gap:6px;align-items:center;margin:4px 0}
+ .row input[type=text]{flex:1} .em{width:3.2em!important;flex:none!important;text-align:center}
+ .dim{color:#8a97a5;font-size:.9em} .ok{color:#81c784} .err{color:#e57373}
+ .list{max-height:260px;overflow:auto;border:1px solid #2a323b;border-radius:8px;padding:6px}
+</style></head><body>
+<h1>Echo Show setup</h1>
+<div id="login"><p>Enter the 6-digit code shown on the Echo (long-press the clock screen).</p>
+ <input id="code" type="text" inputmode="numeric" maxlength="6" placeholder="123456"><button onclick="login()">Continue</button><div id="loginerr" class="err"></div></div>
+<div id="app" hidden>
+<p class="dim">Everything you set here is stored only on this Echo.</p>
+
+<h2>Home Assistant</h2>
+<p class="dim">Optional. Needed for scores, calendar, controls and voice timers. Use a long-lived access token (HA profile → Security).</p>
+<input id="haurl" type="text" placeholder="http://homeassistant.local:8123">
+<input id="hatoken" type="password" placeholder="Long-lived access token (leave empty to keep the saved one)">
+<button onclick="saveHa()">Test &amp; save</button> <span id="hastatus" class="dim"></span>
+
+<h2>Pages</h2>
+<div id="pages"></div><button onclick="save('Saved')">Save</button>
+
+<h2>Controls</h2>
+<p class="dim">Tiles on the Controls page. Tap a tile on the Echo to toggle it; long-press a light for brightness.</p>
+<div id="tiles"></div>
+<input id="tilesearch" type="text" placeholder="Search Home Assistant lights, switches, scenes…" oninput="renderEnt()">
+<div class="list" id="ent"><span class="dim">Connect Home Assistant first.</span></div>
+
+<h2>Calendars</h2>
+<div id="cals"><span class="dim">Connect Home Assistant first.</span></div><button onclick="save('Saved')">Save</button>
+
+<h2>Weather</h2>
+<label>Units <select id="unit"><option value="F">°F, mph</option><option value="C">°C, mph</option></select></label>
+<p class="dim">Location: leave empty to use your Home Assistant home location.</p>
+<div class="row"><input id="lat" type="number" step="any" placeholder="Latitude"><input id="lon" type="number" step="any" placeholder="Longitude"></div>
+<button onclick="save('Saved')">Save</button>
+
+<h2>Apps</h2>
+<label><input type="checkbox" id="closeapps"> Close other apps when returning to the clock screen (needs the optional root helper)</label>
+<p class="dim">Hide these apps from the Apps page:</p>
+<div class="list" id="apps"></div><button onclick="save('Saved')">Save</button>
+<p id="msg" class="ok"></p>
+</div>
+<script>
+let code=sessionStorage.getItem('code')||'',cfg,ent={toggles:[],calendars:[]},apps=[];
+const $=id=>document.getElementById(id);
+async function api(p,body){const r=await fetch(p,{method:body?'POST':'GET',headers:{'X-Setup-Code':code},body:body?JSON.stringify(body):undefined});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.status);return j}
+async function login(){code=$('code').value.trim();try{await load();sessionStorage.setItem('code',code)}catch(e){$('loginerr').textContent=String(e.message)}}
+async function load(){
+ const j=await api('/api/config');cfg=j.config;$('login').hidden=true;$('app').hidden=false;
+ $('haurl').value=j.ha.url;$('hastatus').textContent=j.ha.connected?'Connected':'Not connected';
+ const on=cfg.pages;$('pages').innerHTML=j.pages.filter(p=>p.id!='home').map(p=>`<label><input type=checkbox data-p="${p.id}" ${(!on||on.includes(p.id))?'checked':''}> ${p.label}</label>`).join('');
+ $('unit').value=cfg.tempF?'F':'C';$('lat').value=cfg.lat??'';$('lon').value=cfg.lon??'';$('closeapps').checked=cfg.closeOtherApps;
+ renderTiles();
+ api('/api/apps').then(a=>{apps=a;$('apps').innerHTML=a.map(x=>`<label><input type=checkbox data-a="${x.pkg}" ${cfg.hiddenApps.includes(x.pkg)?'checked':''}> ${esc(x.label)}</label>`).join('')});
+ if(j.ha.connected)api('/api/ha/entities').then(e=>{ent=e;renderEnt();renderCals()}).catch(()=>{});
+}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function collect(){
+ cfg.pages=[...document.querySelectorAll('[data-p]')].filter(c=>c.checked).map(c=>c.dataset.p);
+ if(document.querySelector('[data-c]'))cfg.calendars=[...document.querySelectorAll('[data-c]')].filter(c=>c.checked).map(c=>c.dataset.c);
+ cfg.tempF=$('unit').value=='F';cfg.lat=$('lat').value===''?null:+$('lat').value;cfg.lon=$('lon').value===''?null:+$('lon').value;
+ cfg.closeOtherApps=$('closeapps').checked;
+ if(apps.length)cfg.hiddenApps=[...document.querySelectorAll('[data-a]')].filter(c=>c.checked).map(c=>c.dataset.a);
+}
+async function save(m){collect();try{await api('/api/config',cfg);flash(m||'Saved')}catch(e){flash(e.message,1)}}
+function flash(t,bad){const m=$('msg');m.textContent=t;m.className=bad?'err':'ok';setTimeout(()=>m.textContent='',4000)}
+async function saveHa(){const t=$('hatoken').value;$('hastatus').textContent='Testing…';
+ try{const j=await api('/api/ha',{url:$('haurl').value,token:t});$('hastatus').textContent='Connected (Home Assistant '+j.version+')';load()}
+ catch(e){$('hastatus').textContent='Failed: '+e.message}}
+function renderTiles(){$('tiles').innerHTML=cfg.tiles.map((t,i)=>`<div class=row><input class=em type=text value="${esc(t.emoji)}" onchange="cfg.tiles[${i}].emoji=this.value"><input type=text value="${esc(t.label)}" onchange="cfg.tiles[${i}].label=this.value"><button class=sec onclick="mv(${i},-1)">↑</button><button class=sec onclick="mv(${i},1)">↓</button><button class=sec onclick="cfg.tiles.splice(${i},1);renderTiles();renderEnt()">✕</button></div><div class=dim style="margin:-2px 0 6px">${esc(t.entity)}</div>`).join('')+(cfg.tiles.length?'<button onclick="save()">Save tiles</button>':'<span class=dim>No tiles yet.</span>')}
+function mv(i,d){const j=i+d;if(j<0||j>=cfg.tiles.length)return;[cfg.tiles[i],cfg.tiles[j]]=[cfg.tiles[j],cfg.tiles[i]];renderTiles()}
+const EM={light:'💡',switch:'🔌',scene:'🎬',script:'▶️',input_boolean:'🔘',fan:'🌀',cover:'🪟'};
+function renderEnt(){const q=$('tilesearch').value.toLowerCase(),have=new Set(cfg.tiles.map(t=>t.entity));
+ const l=ent.toggles.filter(e=>!have.has(e.id)&&(e.name+e.id).toLowerCase().includes(q)).slice(0,60);
+ $('ent').innerHTML=l.length?l.map(e=>`<div class=row><span style="flex:1">${esc(e.name)} <span class=dim>${e.id}</span></span><button class=sec onclick='add(${JSON.stringify(e.id)},${JSON.stringify(e.name)},${JSON.stringify(e.domain)})'>Add</button></div>`).join(''):'<span class=dim>Nothing to add.</span>'}
+function add(id,name,d){if(cfg.tiles.length>=16){flash('Up to 16 tiles',1);return}cfg.tiles.push({entity:id,label:name.slice(0,24),emoji:EM[d]||'▫️'});renderTiles();renderEnt()}
+function renderCals(){$('cals').innerHTML=ent.calendars.length?ent.calendars.map(c=>`<label><input type=checkbox data-c="${c.id}" ${cfg.calendars.includes(c.id)?'checked':''}> ${esc(c.name)}</label>`).join('')+'<button onclick="save()">Save</button>':'<span class=dim>No calendars found in Home Assistant.</span>'}
+if(code)load().catch(()=>{sessionStorage.removeItem('code')});
+</script></body></html>

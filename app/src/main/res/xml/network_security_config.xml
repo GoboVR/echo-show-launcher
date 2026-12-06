@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Apple's aerial videos are served from a host whose certificate chains to the
+     "Apple Root CA", which Android does not trust by default. Trust it for that
+     host only (same approach as the AerialViews app). Everything else uses the
+     normal system roots, and LAN http (Home Assistant etc.) stays allowed. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config>
+        <domain includeSubdomains="true">sylvan.apple.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/apple_root_ca" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>
