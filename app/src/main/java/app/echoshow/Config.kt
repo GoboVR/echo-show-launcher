@@ -31,7 +31,6 @@ data class AppConfig(
     val voiceAssist: Boolean = false,
     val wakeWord: String = "hey_jarvis",
     val wakeWordThreshold: Float = 0.5f,
-    val assistPipelineId: String = "",
     val micGain: Int = 4,
     val followUp: Boolean = false,
 )
@@ -89,7 +88,7 @@ object ConfigStore {
         .put("hiddenApps", JSONArray(c.hiddenApps.toList()))
         .put("closeOtherApps", c.closeOtherApps)
         .put("sendspin", c.sendspin).put("speakerName", c.speakerName).put("sendspinDelayMs", c.sendspinDelayMs)
-        .put("voiceAssist", c.voiceAssist).put("wakeWord", c.wakeWord).put("wakeWordThreshold", c.wakeWordThreshold.toDouble()).put("assistPipelineId", c.assistPipelineId).put("micGain", c.micGain).put("followUp", c.followUp)
+        .put("voiceAssist", c.voiceAssist).put("wakeWord", c.wakeWord).put("wakeWordThreshold", c.wakeWordThreshold.toDouble()).put("micGain", c.micGain).put("followUp", c.followUp)
 
     fun fromJson(j: JSONObject): AppConfig {
         fun strs(a: JSONArray?) = a?.let { (0 until it.length()).map { i -> it.getString(i) } }
@@ -108,7 +107,6 @@ object ConfigStore {
             voiceAssist = j.optBoolean("voiceAssist", false),
             wakeWord = j.optString("wakeWord", "hey_jarvis"),
             wakeWordThreshold = j.optDouble("wakeWordThreshold", 0.5).toFloat(),
-            assistPipelineId = j.optString("assistPipelineId", ""),
             micGain = j.optInt("micGain", 4),
             followUp = j.optBoolean("followUp", false),
         )

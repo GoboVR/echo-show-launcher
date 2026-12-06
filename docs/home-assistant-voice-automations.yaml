@@ -1,0 +1,88 @@
+# Voice commands for the Echo Show launcher (timers and alarms).
+# Add these in Home Assistant: Settings > Automations > three dots > Edit in YAML (one at a time),
+# or paste the whole list into automations.yaml. They use Home Assistant's sentence triggers, so
+# they work with any Assist pipeline, including the ESPHome voice satellite. The Echo listens for
+# the events they fire (echoshow_timer, echoshow_alarm, echoshow_timer_cancel, echoshow_stop).
+#
+# The alarm one is built to survive speech-to-text mistakes: "905 AM", "9-10am", "9.0.10", "9 o' 8"
+# and "a warm" for "alarm" all work, the label after "to"/"for"/"called" is kept, and it reads the
+# time back. If it cannot find a time it says so and sets nothing.
+- id: echoshow_voice_timer
+  alias: 'Echo Show: voice set timer'
+  description: Sentence trigger -> event the Echo Show app listens for (echoshow_timer).
+  triggers:
+  - trigger: conversation
+    command:
+    - (set|start|make) [a|an] timer for {minutes} (minute|minutes)
+    - (set|start|make) [a|an] {minutes} (minute|min) timer
+    - (set|start|make) [a|an] timer for {seconds} (second|seconds)
+    - (set|start|make) [a|an] {seconds} second timer
+    - (set|start|make) [a|an] timer for {hours} (hour|hours)
+    - (set|start|make) [a|an] {hours} hour timer
+  conditions: []
+  actions:
+  - event: echoshow_timer
+    event_data:
+      seconds: '{% set w = {''a'':1,''an'':1,''one'':1,''two'':2,''three'':3,''four'':4,''five'':5,''six'':6,''seven'':7,''eight'':8,''nine'':9,''ten'':10,''eleven'':11,''twelve'':12,''fifteen'':15,''twenty'':20,''thirty'':30,''forty'':40,''forty
+        five'':45,''fifty'':50,''sixty'':60,''half'':0.5} %}{{ (((w[trigger.slots.hours|lower] if trigger.slots.hours|lower in w else trigger.slots.hours|float(0)) if trigger.slots.hours is defined else
+        0)*3600 + ((w[trigger.slots.minutes|lower] if trigger.slots.minutes|lower in w else trigger.slots.minutes|float(0)) if trigger.slots.minutes is defined else 0)*60 + ((w[trigger.slots.seconds|lower]
+        if trigger.slots.seconds|lower in w else trigger.slots.seconds|float(0)) if trigger.slots.seconds is defined else 0))|int }}'
+  - set_conversation_response: Okay, timer set.
+  mode: parallel
+- id: echoshow_voice_timer_cancel
+  alias: 'Echo Show: voice cancel timers'
+  description: Cancels all timers on the Echo Show.
+  triggers:
+  - trigger: conversation
+    command:
+    - (cancel|clear|delete|stop) [all|the|my] timers
+    - (cancel|clear|delete|stop) [the|my] timer
+  conditions: []
+  actions:
+  - event: echoshow_timer_cancel
+  - set_conversation_response: Timers cancelled.
+  mode: single
+- id: echoshow_voice_alarm
+  alias: 'Echo Show: voice set alarm'
+  description: e.g. 'set an alarm for 7:30 am'.
+  triggers:
+  - trigger: conversation
+    command:
+    - (set|make|create|start) [in] [a|an|the] (alarm|alarm clock|warm|alarum) [for|at] {time}
+    - wake me up [at|by] {time}
+    - alarm [for|at] {time}
+  conditions: []
+  actions:
+  - variables:
+      alarm_time: '{% set t = trigger.slots.time|lower %}{% set m = t | regex_findall(''(\\d{1,2})\\s*o(?:h|\\W)?\\s*(\\d{1,2})\\s*([ap])\\.?\\s*m'') %}{% if not m %}{% set m = t | regex_findall(''(\\d{1,2})\\s*[-.\\s]\\s*(\\d{2})\\s*([ap])\\.?\\s*m'')
+        %}{% endif %}{% if not m %}{% set m = t | regex_findall(''(\\d{1,2}):?(\\d{2})?\\s*([ap])\\.?\\s*m'') %}{% endif %}{% if not m %}{% set m = t | regex_findall(''(\\d{1,2}):(\\d{2})()'') %}{% endif
+        %}{% if not m %}{% set m = t | regex_findall(''(\\d{1,2})[-.\\s]+(?:0[-.\\s]+)?(\\d{2})()'') %}{% endif %}{% if not m %}{% set m = t | regex_findall(''\\b(\\d)0(\\d{2})\\b()'') %}{% endif %}{% if
+        not m %}{% set m = t | regex_findall(''\\b(\\d{1,2})(\\d{2})\\b()'') %}{% endif %}{% if m %}{% set h = m[0][0]|int(7) %}{% set mi = m[0][1]|int(0) %}{% set ap = m[0][2] %}{% if ap == ''p'' and h
+        < 12 %}{% set h = h + 12 %}{% elif ap == ''a'' and h == 12 %}{% set h = 0 %}{% endif %}{% if h < 24 and mi < 60 %}{{ ''%02d:%02d'' % (h, mi) }}{% endif %}{% endif %}'
+      alarm_label: '{% set l = (trigger.slots.time|lower) | regex_findall(''(?:^|\\s)(?:to|for|called|named)\\s+(.+)$'') %}{{ (l[0]|trim|capitalize) if l else '''' }}'
+  - if:
+    - condition: template
+      value_template: '{{ alarm_time != '''' }}'
+    then:
+    - event: echoshow_alarm
+      event_data:
+        time: '{{ alarm_time }}'
+        label: '{{ alarm_label }}'
+    - set_conversation_response: '{% set h = alarm_time[:2]|int %}{% set m = alarm_time[3:]|int %}Okay, alarm set for {{ (h % 12) if (h % 12) else 12 }}:{{ ''%02d'' % m }} {{ ''PM'' if h >= 12 else ''AM''
+        }}{% if alarm_label %}, {{ alarm_label }}{% endif %}.'
+    else:
+    - set_conversation_response: Sorry, I didn't catch the time for that alarm.
+  mode: single
+- id: echoshow_voice_stop
+  alias: 'Echo Show: voice stop alarm'
+  description: Silences a ringing alarm or timer on the Echo Show.
+  triggers:
+  - trigger: conversation
+    command:
+    - (stop|silence|dismiss) the (alarm|timer) [ringing]
+    - stop ringing
+  conditions: []
+  actions:
+  - event: echoshow_stop
+  - set_conversation_response: Stopped.
+  mode: single

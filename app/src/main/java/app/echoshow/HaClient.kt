@@ -176,23 +176,6 @@ object HaClient {
     private val subs = java.util.concurrent.ConcurrentHashMap<Int, (JSONObject) -> Unit>()
     private val nextId = java.util.concurrent.atomic.AtomicInteger(100)
 
-    /** Wait until the WebSocket is authenticated, or throw. */
-    fun awaitConnected(timeoutMs: Long = 8000) {
-        val end = System.currentTimeMillis() + timeoutMs
-        while (!authed) { if (System.currentTimeMillis() > end) throw IllegalStateException("Home Assistant isn't reachable"); Thread.sleep(100) }
-    }
-
-    /** Send a command whose answers arrive as events (e.g. assist_pipeline/run); returns the subscription id. */
-    fun subscribe(payload: JSONObject, onEvent: (JSONObject) -> Unit): Int {
-        val id = nextId.incrementAndGet()
-        subs[id] = onEvent
-        if (ws?.send(payload.put("id", id).toString()) != true) { subs.remove(id); throw IllegalStateException("Home Assistant isn't reachable") }
-        return id
-    }
-    fun unsubscribeLocal(id: Int) { subs.remove(id) }
-    fun sendBinary(bytes: ByteArray): Boolean = ws?.send(okio.ByteString.of(*bytes)) ?: false
-    /** Turn a relative path from HA (like a TTS url) into a full URL. */
-    fun absolute(pathOrUrl: String): String = if (pathOrUrl.startsWith("http")) pathOrUrl else baseUrl.trimEnd('/') + pathOrUrl
 
     @Synchronized
     fun startListening() {

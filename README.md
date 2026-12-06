@@ -51,7 +51,7 @@ Once Home Assistant is linked, the Echo listens on the Home Assistant WebSocket 
 
 `echoshow_timer` (`seconds` or `minutes`, optional `label`), `echoshow_timer_cancel`, `echoshow_alarm` (`time: "HH:MM"`, optional `days` bitmask, `label`), `echoshow_stop`.
 
-Example sentence-trigger automation: `set a timer for {minutes} minutes` fires event `echoshow_timer` with `seconds: "{{ trigger.slots.minutes|int * 60 }}"`.
+Ready-made voice automations for timers, alarms (with labels), cancelling and stopping are in [`docs/home-assistant-voice-automations.yaml`](docs/home-assistant-voice-automations.yaml). A smaller example:  `set a timer for {minutes} minutes` fires event `echoshow_timer` with `seconds: "{{ trigger.slots.minutes|int * 60 }}"`.
 
 ### Timer/alarm HTTP API
 
@@ -66,7 +66,7 @@ GET /status                    GET /stop   (silence a ringing alarm)
 ```
 
 ## Voice assistant, music speaker and games
-- **Voice assistant** (off by default): the Echo is an **ESPHome voice satellite**. Turn it on in the setup page and Home Assistant discovers it (ESPHome integration, port 6053); add it there like any ESP32 satellite. The wake word (Hey Jarvis, Okay Nabu, Alexa or Hey Mycroft, also selectable in Home Assistant) is detected on the Echo with [openWakeWord](https://github.com/dscripka/openWakeWord) and ONNX Runtime; nothing leaves the Echo before it. Then your speech streams to your Home Assistant Assist pipeline and the answer plays on the Echo. Home Assistant can also send announcements and start conversations, voice timers appear on the Echo's own timer list, and a Home Assistant media player controls the volume. The hardware mic switch always disables it. It needs the microphone permission, and the Echo's microphone is quiet, so there is a "Microphone gain" setting.
+- **Voice assistant** (off by default): the Echo is an **ESPHome voice satellite**. Turn it on in the setup page and Home Assistant discovers it (ESPHome integration, port 6053); add it there like any ESP32 satellite. The wake word (Hey Jarvis, Okay Nabu, Alexa or Hey Mycroft, also selectable in Home Assistant) is detected on the Echo with [openWakeWord](https://github.com/dscripka/openWakeWord) and ONNX Runtime; nothing leaves the Echo before it. Then your speech streams to your Home Assistant Assist pipeline and the answer plays on the Echo. Home Assistant can also send announcements and start conversations, voice timers appear on the Echo's own timer list, and a Home Assistant media player controls the volume. The hardware mic switch always disables it. It needs the microphone permission, and the Echo's microphone is quiet, so there is a "Microphone gain" setting. Saying the wake word while it is talking interrupts it, and tapping the screen cancels it. Follow-up questions (Home Assistant asking for more after a reply) are ignored unless you turn on "Keep listening after Jarvis asks a question". Tip: if your assistant keeps asking questions, tell it in its prompt not to unless it truly needs to.
 - **Music speaker:** the Echo shows up as a [Sendspin](https://www.music-assistant.io) player (for example in Music Assistant) on port 8928. While it plays, the clock screen shows the cover art, title, artist and previous/play/stop/next buttons.
 - **Games:** see [`games/`](games/README.md) for patches that make old Android games fill the screen (bring your own APKs).
 

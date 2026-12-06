@@ -49,6 +49,12 @@ Open the setup page (or use the API with the header `X-Setup-Code: <code>`): `GE
 - When changing settings through `/api/config`, the GET reply is `{config, ha, pages}`: send back only the `config` part, never the whole reply (that once wiped a person's tiles and calendars). Read the current config first and change only what was asked.
 - For network adb: with USB once, `adb tcpip 5555` and `adb shell setprop persist.adb.tcp.port 5555`; ask before enabling it and before authorizing any key.
 
+## Voice gotchas (learned the hard way)
+- The `VoiceAssistantRequest` (ESPHome message 90) must include `audio_settings` with `volume_multiplier = 1.0`. Left unset, Home Assistant 2026.12 reads 0.0 (digital silence) and the speech-to-text answers "You" to everything. The wake word still works, so it looks like a mic problem; it isn't.
+- Test voice without anyone speaking: have Home Assistant play a text-to-speech phrase through the Echo's media player ("Hey Jarvis, what time is it?"), then read the run with `assist_pipeline/pipeline_debug/list|get` over the WebSocket. Never record or listen to a person's voice while debugging.
+- `adb logcat -s VoiceSatellite` shows the wake score every few seconds and a per-turn line (`turn audio: ...`), numbers only.
+- A saved Microphone gain keeps its value after an update; change it on the setup page.
+
 ## Things that are not obvious
 - Hardware: 32-bit ARM, about 1 GB RAM, 960x480. Keep memory in mind; don't add heavy libraries.
 - Everything stays on the LAN: the HTTP server on port 8929 and Sendspin on 8928 have no internet exposure and must never be forwarded.
