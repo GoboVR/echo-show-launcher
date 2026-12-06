@@ -4,21 +4,23 @@
 # they work with any Assist pipeline, including the ESPHome voice satellite. The Echo listens for
 # the events they fire (echoshow_timer, echoshow_alarm, echoshow_timer_cancel, echoshow_stop).
 #
+# Timers keep a label too ("set a timer for 5 minutes for the cookies").
+#
 # The alarm one is built to survive speech-to-text mistakes: "905 AM", "9-10am", "9.0.10", "9 o' 8"
 # and "a warm" for "alarm" all work, the label after "to"/"for"/"called" is kept, and it reads the
 # time back. If it cannot find a time it says so and sets nothing.
 - id: echoshow_voice_timer
   alias: 'Echo Show: voice set timer'
-  description: Sentence trigger -> event the Echo Show app listens for (echoshow_timer).
+  description: Sentence trigger -> event the Echo Show app listens for (echoshow_timer). A label after 'for', 'to', 'called' or 'named' is kept.
   triggers:
   - trigger: conversation
     command:
-    - (set|start|make) [a|an] timer for {minutes} (minute|minutes)
-    - (set|start|make) [a|an] {minutes} (minute|min) timer
-    - (set|start|make) [a|an] timer for {seconds} (second|seconds)
-    - (set|start|make) [a|an] {seconds} second timer
-    - (set|start|make) [a|an] timer for {hours} (hour|hours)
-    - (set|start|make) [a|an] {hours} hour timer
+    - (set|start|make) [a|an] timer for {minutes} (minute|minutes) [(for|to|called|named) {label}]
+    - (set|start|make) [a|an] {minutes} (minute|min) timer [(for|to|called|named) {label}]
+    - (set|start|make) [a|an] timer for {seconds} (second|seconds) [(for|to|called|named) {label}]
+    - (set|start|make) [a|an] {seconds} second timer [(for|to|called|named) {label}]
+    - (set|start|make) [a|an] timer for {hours} (hour|hours) [(for|to|called|named) {label}]
+    - (set|start|make) [a|an] {hours} hour timer [(for|to|called|named) {label}]
   conditions: []
   actions:
   - event: echoshow_timer
@@ -27,7 +29,8 @@
         five'':45,''fifty'':50,''sixty'':60,''half'':0.5} %}{{ (((w[trigger.slots.hours|lower] if trigger.slots.hours|lower in w else trigger.slots.hours|float(0)) if trigger.slots.hours is defined else
         0)*3600 + ((w[trigger.slots.minutes|lower] if trigger.slots.minutes|lower in w else trigger.slots.minutes|float(0)) if trigger.slots.minutes is defined else 0)*60 + ((w[trigger.slots.seconds|lower]
         if trigger.slots.seconds|lower in w else trigger.slots.seconds|float(0)) if trigger.slots.seconds is defined else 0))|int }}'
-  - set_conversation_response: Okay, timer set.
+      label: '{{ trigger.slots.label|default('''')|trim|capitalize }}'
+  - set_conversation_response: '{% set l = trigger.slots.label|default('''')|trim %}Okay, timer set{% if l %} for {{ l }}{% endif %}.'
   mode: parallel
 - id: echoshow_voice_timer_cancel
   alias: 'Echo Show: voice cancel timers'

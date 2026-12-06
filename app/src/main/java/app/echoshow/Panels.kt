@@ -58,6 +58,7 @@ fun HomePanel(ambient: Ambient, onLongPress: () -> Unit = {}) {
         },
     ) {
         ClockFace(ambient.clockColor, Modifier.align(Alignment.Center))
+        SystemButtons(ambient.clockColor, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp))
         TimerChips(Modifier.align(Alignment.BottomCenter).padding(bottom = 30.dp), ambient.clockColor)
         NowPlayingCard(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 16.dp))
     }
@@ -129,12 +130,15 @@ fun PlaceholderPanel(title: String, note: String) {
 
 private data class AppEntry(val label: String, val pkg: String, val icon: ImageBitmap)
 
+/** Last app list, so the Apps page is instant when you come back to it (it refreshes in the background). */
+private var lastApps: List<AppEntry>? = null
+
 /** Page 3: every launchable app on the Show (games, browser, ...) except this one. Tap to open. */
 @Composable
 fun AppsPanel(refreshKey: Int) {
     val ctx = LocalContext.current
     val hidden by ConfigStore.config.collectAsState()
-    val loaded by produceState<List<AppEntry>?>(null, refreshKey, hidden.hiddenApps) {
+    val loaded by produceState<List<AppEntry>?>(lastApps, refreshKey, hidden.hiddenApps) {
         value = withContext(Dispatchers.IO) {
             val pm = ctx.packageManager
             val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -142,7 +146,7 @@ fun AppsPanel(refreshKey: Int) {
                 .filter { it.activityInfo.packageName != ctx.packageName && it.activityInfo.packageName !in hidden.hiddenApps }
                 .map { AppEntry(it.loadLabel(pm).toString(), it.activityInfo.packageName, it.loadIcon(pm).toBitmap(96, 96).asImageBitmap()) }
                 .sortedBy { it.label.lowercase() }
-        }
+        }.also { lastApps = it }
     }
     Box(Modifier.fillMaxSize().background(Color(0xFF101418))) {
         val apps = loaded ?: emptyList()

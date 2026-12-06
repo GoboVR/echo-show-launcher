@@ -143,14 +143,46 @@ object HaClient {
             CalEvent(o.optString("summary", "(no title)").trim(), st, en, allDay, o.optString("location").takeIf { it.isNotBlank() && it != "null" })
         }
         }
-        return out.sortedWith(compareBy<CalEvent> { it.start.toLocalDate() }.thenBy { !it.allDay }.thenBy { it.start })
+        val sorted = out.sortedWith(compareBy<CalEvent> { it.start.toLocalDate() }.thenBy { !it.allDay }.thenBy { it.start })
+        DiskCache.put("calendar", JSONArray().also { a -> sorted.forEach { e ->
+            a.put(JSONObject().put("t", e.title).put("s", e.start.toString()).put("e", e.end.toString()).put("a", e.allDay).put("l", e.location ?: JSONObject.NULL))
+        } }.toString())
+        return sorted
+    }
+
+    /** The last calendar events seen, from disk (empty if none). */
+    fun cachedCalendar(): List<CalEvent> {
+        val t = DiskCache.get("calendar") ?: return emptyList()
+        return runCatching {
+            val a = JSONArray(t)
+            (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
+                CalEvent(o.getString("t"), java.time.ZonedDateTime.parse(o.getString("s")), java.time.ZonedDateTime.parse(o.getString("e")), o.getBoolean("a"),
+                    if (o.isNull("l")) null else o.getString("l"))
+            }
+        }.getOrDefault(emptyList())
     }
 
     /** All ESPN Team Tracker games, live ones first, then by kickoff. */
     fun teamGames(): List<TeamGame> {
         if (!configured) return emptyList()
         val req = Request.Builder().url("$baseUrl/api/states").header("Authorization", "Bearer $token").build()
-        val arr = http.newBuilder().readTimeout(15, TimeUnit.SECONDS).build().newCall(req).execute().use { JSONArray(it.body!!.string()) }
+        val all = http.newBuilder().readTimeout(15, TimeUnit.SECONDS).build().newCall(req).execute().use { JSONArray(it.body!!.string()) }
+        val keep = JSONArray()
+        for (i in 0 until all.length()) {
+            val o = all.getJSONObject(i); val a = o.getJSONObject("attributes")
+            if (o.getString("entity_id").startsWith("sensor.") && a.optString("attribution") == "Data provided by ESPN" && a.has("team_abbr")) keep.put(o)
+        }
+        DiskCache.put("teamgames", keep.toString())
+        return parseTeamGames(keep)
+    }
+
+    /** The last scores seen, from disk (empty if none). */
+    fun cachedTeamGames(): List<TeamGame> {
+        val t = DiskCache.get("teamgames") ?: return emptyList()
+        return runCatching { parseTeamGames(JSONArray(t)) }.getOrDefault(emptyList())
+    }
+
+    private fun parseTeamGames(arr: JSONArray): List<TeamGame> {
         val out = ArrayList<TeamGame>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i); val a = o.getJSONObject("attributes")

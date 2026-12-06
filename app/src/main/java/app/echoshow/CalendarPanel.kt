@@ -47,6 +47,7 @@ fun CalendarPanel(active: Boolean) {
     var err by remember { mutableStateOf<String?>(null) }
     val now = rememberNow(active)
     LaunchedEffect(active, cfg.calendars) {
+        if (events == null && cfg.calendars.isNotEmpty()) withContext(Dispatchers.IO) { HaClient.cachedCalendar() }.takeIf { it.isNotEmpty() }?.let { events = it }
         while (active && cfg.calendars.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 runCatching { HaClient.calendarEvents(cfg.calendars) }.onSuccess { events = it; err = null }

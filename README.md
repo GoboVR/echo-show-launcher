@@ -92,9 +92,10 @@ The release build is signed with the debug key (sideloading only).
 
 ## Root helpers (optional, needs `adb root` once)
 
-`device/` holds two tiny init services for a userdebug LineageOS build; install with `adb root && adb remount`, push `*.sh` to `/system/bin/` (chmod 755) and `*.rc` to `/system/etc/init/`, then reboot:
+`device/` holds tiny init services for a userdebug LineageOS build; install with `adb root && adb remount`, push `*.sh` to `/system/bin/` (chmod 755) and `*.rc` to `/system/etc/init/`, then reboot:
 
 - `camcover`: the Show's camera slider acts as a screen power switch (closed = screen off, open = on).
+- `powerctl`: makes the launcher's power button work (restart / power off). Without it the button shows a message and does nothing.
 - `closeapps`: when the launcher is shown, force-stops every other launchable app (the launcher writes the package list to `Android/data/app.echoshow/files/closeapps`). The Show has about 1 GB RAM.
 
 Also, to stop the mute button from sleeping the screen, change `key 116   POWER` to `key 116   BUTTON_16` in `/system/usr/keylayout/Generic.kl` (any valid key name that does nothing; an unknown name such as `F24` makes Android reject the whole file and the volume buttons stop working).

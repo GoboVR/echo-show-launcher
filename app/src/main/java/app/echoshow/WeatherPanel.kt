@@ -70,7 +70,15 @@ private fun fetch(lat: Double, lon: Double, f: Boolean): Weather {
         "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
         "&temperature_unit=${if (f) "fahrenheit" else "celsius"}&wind_speed_unit=mph&timezone=auto&forecast_days=6"
     val c = URL(url).openConnection().apply { connectTimeout = 10_000; readTimeout = 15_000 }
-    val j = JSONObject(c.getInputStream().bufferedReader().readText())
+    val text = c.getInputStream().bufferedReader().readText()
+    DiskCache.put("weather", text)
+    return parseWeather(JSONObject(text))
+}
+
+private fun cachedWeather(): Weather? =
+    DiskCache.get("weather")?.let { runCatching { parseWeather(JSONObject(it)) }.getOrNull() }
+
+private fun parseWeather(j: JSONObject): Weather {
     val cur = j.getJSONObject("current"); val h = j.getJSONObject("hourly"); val d = j.getJSONObject("daily")
     val nowHour = cur.getString("time").take(13) // yyyy-MM-ddTHH
     val times = h.getJSONArray("time")
@@ -107,6 +115,7 @@ fun WeatherPanel(active: Boolean) {
     var w by remember { mutableStateOf<Weather?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(active, cfg.tempF, cfg.lat, cfg.lon) {
+        if (w == null) withContext(Dispatchers.IO) { cachedWeather() }?.let { w = it }
         while (active) {
             withContext(Dispatchers.IO) {
                 runCatching {

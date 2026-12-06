@@ -49,7 +49,11 @@ private fun rememberLogo(url: String?): ImageBitmap? {
     val img by produceState<ImageBitmap?>(logoCache[url], url) {
         if (url == null) return@produceState
         value = logoCache[url] ?: withContext(Dispatchers.IO) {
-            runCatching { URL(url).openStream().use { BitmapFactory.decodeStream(it) }?.let { Bitmap2(it) } }.getOrNull()
+            val key = "logo_" + url.hashCode()
+            runCatching {
+                val bytes = DiskCache.getBytes(key) ?: URL(url).openStream().use { it.readBytes() }.also { DiskCache.putBytes(key, it) }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { Bitmap2(it) }
+            }.getOrNull()
         }.also { logoCache[url] = it }
     }
     return img
@@ -64,6 +68,7 @@ fun SportsPanel(active: Boolean) {
     var games by remember { mutableStateOf<List<TeamGame>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(active) {
+        if (games == null) withContext(Dispatchers.IO) { HaClient.cachedTeamGames() }.takeIf { it.isNotEmpty() }?.let { games = it }
         while (active) {
             withContext(Dispatchers.IO) {
                 runCatching { HaClient.teamGames() }.onSuccess { games = it; error = null }.onFailure { error = "Can't reach Home Assistant" }
