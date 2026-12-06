@@ -46,7 +46,8 @@
 <label><input type="checkbox" id="voice"> Voice assistant: listen for the wake word and answer with Home Assistant Assist (the hardware mic switch always turns it off)</label>
 <label>Wake word <select id="ww"><option value="hey_jarvis">Hey Jarvis</option><option value="ok_nabu">Okay Nabu</option><option value="alexa">Alexa</option><option value="hey_mycroft">Hey Mycroft</option></select></label>
 <label>Sensitivity <select id="wth"><option value="0.35">High (may trigger by mistake)</option><option value="0.5">Normal</option><option value="0.7">Low (say it clearly)</option></select></label>
-<label>Microphone gain <select id="gain"><option value="4">Low</option><option value="8">Normal (the Echo mic is quiet)</option><option value="16">High</option><option value="24">Very high</option></select></label>
+<label>Microphone gain <select id="gain"><option value="2">Low</option><option value="4">Normal</option><option value="8">High (the Echo mic is quiet)</option><option value="16">High</option><option value="24">Very high</option></select></label>
+<label><input type="checkbox" id="followup"> Keep listening after Jarvis asks a question</label>
 <label><input type="checkbox" id="sendspin"> Speaker: show up as a Sendspin player in Music Assistant</label>
 <label>Device name (Home Assistant shows this; the music player gets " MA" added) <input id="spname" type="text" placeholder="Echo Show 5 (2nd Gen)"></label>
 <div class="row"><button onclick="save('Saved')">Save</button><button class="sec" onclick="api('/api/assist',{}).then(()=>flash('Listening now…')).catch(e=>flash(e.message,1))">Test listening</button></div>
@@ -67,7 +68,7 @@ async function load(){
  const j=await api('/api/config');cfg=j.config;$('login').hidden=true;$('app').hidden=false;
  $('haurl').value=j.ha.url;$('hastatus').textContent=j.ha.connected?'Connected':'Not connected';
  const on=cfg.pages;$('pages').innerHTML=j.pages.filter(p=>p.id!='home').map(p=>`<label><input type=checkbox data-p="${p.id}" ${(!on||on.includes(p.id))?'checked':''}> ${p.label}</label>`).join('');
- $('unit').value=cfg.tempF?'F':'C';$('lat').value=cfg.lat??'';$('lon').value=cfg.lon??'';$('closeapps').checked=cfg.closeOtherApps;$('voice').checked=!!cfg.voiceAssist;$('ww').value=cfg.wakeWord||'hey_jarvis';$('wth').value=String(cfg.wakeWordThreshold??0.5);if(!$('wth').value)$('wth').value='0.5';$('sendspin').checked=cfg.sendspin!==false;$('gain').value=String(cfg.micGain||8);if(!$('gain').value)$('gain').value='8';$('spname').value=cfg.speakerName||'';
+ $('unit').value=cfg.tempF?'F':'C';$('lat').value=cfg.lat??'';$('lon').value=cfg.lon??'';$('closeapps').checked=cfg.closeOtherApps;$('voice').checked=!!cfg.voiceAssist;$('ww').value=cfg.wakeWord||'hey_jarvis';$('wth').value=String(cfg.wakeWordThreshold??0.5);if(!$('wth').value)$('wth').value='0.5';$('sendspin').checked=cfg.sendspin!==false;$('followup').checked=!!cfg.followUp;$('gain').value=String(cfg.micGain||4);if(!$('gain').value)$('gain').value='4';$('spname').value=cfg.speakerName||'';
  renderTiles();
  api('/api/apps').then(a=>{apps=a;$('apps').innerHTML=a.map(x=>`<label><input type=checkbox data-a="${x.pkg}" ${cfg.hiddenApps.includes(x.pkg)?'checked':''}> ${esc(x.label)}</label>`).join('')});
  if(j.ha.connected)api('/api/ha/entities').then(e=>{ent=e;renderEnt();renderCals()}).catch(()=>{});
@@ -77,7 +78,7 @@ function collect(){
  cfg.pages=[...document.querySelectorAll('[data-p]')].filter(c=>c.checked).map(c=>c.dataset.p);
  if(document.querySelector('[data-c]'))cfg.calendars=[...document.querySelectorAll('[data-c]')].filter(c=>c.checked).map(c=>c.dataset.c);
  cfg.tempF=$('unit').value=='F';cfg.lat=$('lat').value===''?null:+$('lat').value;cfg.lon=$('lon').value===''?null:+$('lon').value;
- cfg.closeOtherApps=$('closeapps').checked;cfg.voiceAssist=$('voice').checked;cfg.wakeWord=$('ww').value;cfg.wakeWordThreshold=+$('wth').value;cfg.sendspin=$('sendspin').checked;cfg.micGain=+$('gain').value;cfg.speakerName=$('spname').value.trim();
+ cfg.closeOtherApps=$('closeapps').checked;cfg.voiceAssist=$('voice').checked;cfg.wakeWord=$('ww').value;cfg.wakeWordThreshold=+$('wth').value;cfg.sendspin=$('sendspin').checked;cfg.followUp=$('followup').checked;cfg.micGain=+$('gain').value;cfg.speakerName=$('spname').value.trim();
  if(apps.length)cfg.hiddenApps=[...document.querySelectorAll('[data-a]')].filter(c=>c.checked).map(c=>c.dataset.a);
 }
 async function save(m){collect();try{await api('/api/config',cfg);flash(m||'Saved')}catch(e){flash(e.message,1)}}

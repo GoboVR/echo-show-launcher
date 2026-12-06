@@ -47,6 +47,7 @@ class WakeWordEngine(private val context: Context) {
 
     var threshold = 0.5f
     var lastScore = 0f; private set
+    private var hits = 0
 
     init { reset() }
 
@@ -117,7 +118,10 @@ class WakeWordEngine(private val context: Context) {
         lastScore = score
         if (warmup > 0) { warmup--; return false }
         if (cooldown > 0) { cooldown--; return false }
-        if (score >= threshold) {
+        // Two frames in a row over the threshold: a single loud blip (a TV) is not enough.
+        if (score >= threshold) hits++ else hits = 0
+        if (hits >= 2) {
+            hits = 0
             Log.i(TAG, "wake word '$currentModel' score=$score")
             cooldown = COOLDOWN_FRAMES
             embBuf.clear()

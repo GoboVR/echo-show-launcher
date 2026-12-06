@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +55,8 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
     private var server: EsphomeServer? = null
     private var serverName = ""
     @Volatile private var runJob: Job? = null
+    /** True while the spoken answer plays: the wake word may interrupt it. */
+    @Volatile private var speaking = false
     @Volatile private var inbox = Channel<In>(Channel.UNLIMITED)
     private val timers = HashMap<String, Long>()
     private var diagFrames = 0; private var diagPeak = 0f; private var diagScore = 0f
@@ -74,11 +77,17 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
 
     private val wakeListener = AudioCapture.Listener { frame, rms ->
         val e = engine ?: return@Listener
-        if (runJob?.isActive == true || audio.isMicrophoneMute) return@Listener
+        if (audio.isMicrophoneMute) return@Listener
+        val busy = runJob?.isActive == true
+        // While the answer is being spoken, the wake word interrupts it (barge-in). Any other time a turn runs, ignore it.
+        if (busy && !speaking) return@Listener
         val fired = e.process(frame)
         diagFrames++; if (rms > diagPeak) diagPeak = rms; if (e.lastScore > diagScore) diagScore = e.lastScore
         if (diagFrames >= 37) { Log.i(TAG, "wake: peak level %.4f, best score %.3f (needs %.2f)".format(diagPeak, diagScore, e.threshold)); diagFrames = 0; diagPeak = 0f; diagScore = 0f }
-        if (fired) scope.launch(Dispatchers.IO) { run(null, phrase(ConfigStore.config.value.wakeWord)) }
+        if (fired) scope.launch(Dispatchers.IO) {
+            if (busy) { Log.i(TAG, "barge-in"); runJob?.cancelAndJoin() }
+            run(null, phrase(ConfigStore.config.value.wakeWord))
+        }
     }
 
     fun start() {
@@ -197,7 +206,7 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         if (first is In.Response && first.error) throw IllegalStateException("Home Assistant couldn't start the assistant")
 
         val micOpen = java.util.concurrent.atomic.AtomicBoolean(true)
-        val endpointer = Endpointer()
+        val endpointer = if (conversationId != null) Endpointer(noSpeechTimeoutMs = 4500) else Endpointer()
         lateinit var streamer: AudioCapture.Listener
         fun closeMic() { if (micOpen.compareAndSet(true, false)) { mic.remove(streamer); srv.send(106, PbWriter().bool(2, true)) } }
         streamer = AudioCapture.Listener { frame, rms ->
@@ -214,15 +223,15 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         val deadline = System.currentTimeMillis() + 120_000
         try {
             while (System.currentTimeMillis() < deadline) {
-                val m = withTimeoutOrNull(if (ended) 20_000 else 100_000) { inbox.receive() } ?: break
+                val m = withTimeoutOrNull(if (ended) 4_000 else 100_000) { inbox.receive() } ?: break
                 when (m) {
                     is In.Event -> when (m.type) {
                         4 -> { closeMic(); _ui.value = VoiceUi(VoicePhase.PROCESSING, transcript = m.data["text"].orEmpty()) }
                         12 -> { closeMic(); if (_ui.value.phase == VoicePhase.LISTENING) _ui.value = _ui.value.copy(phase = VoicePhase.PROCESSING) }
-                        6 -> { follow = m.data["continue_conversation"] == "1"; m.data["conversation_id"]?.takeIf { it.isNotBlank() }?.let { convId = it }
+                        6 -> { follow = m.data["continue_conversation"] == "1" && app.echoshow.ConfigStore.config.value.followUp; m.data["conversation_id"]?.takeIf { it.isNotBlank() }?.let { convId = it }
                             _ui.value = _ui.value.copy(phase = VoicePhase.RESPONDING, response = m.data["speech"].orEmpty()) }
                         8 -> ttsStarted = true
-                        98 -> { ttsStarted = true; player = player ?: TtsPlayer() }
+                        98 -> { ttsStarted = true; speaking = true; player = player ?: TtsPlayer() }
                         99 -> { player?.finish(); ttsDone = true }
                         2 -> { ended = true; if (!ttsStarted || ttsDone) break }
                         0 -> {
@@ -232,15 +241,15 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
                         }
                     }
                     is In.Audio -> {
-                        if (m.data.isNotEmpty()) { player = player ?: TtsPlayer(); player.write(m.data) }
+                        if (m.data.isNotEmpty()) { speaking = true; player = player ?: TtsPlayer(); player.write(m.data) }
                         if (m.end) { player?.finish(); ttsDone = true; if (ended) break }
                     }
                     else -> {}
                 }
             }
-        } finally { closeMic(); player?.release() }
+        } finally { speaking = false; closeMic(); player?.release() }
         if (follow) next = convId
-        if (next == null) { delay(1200); _ui.value = VoiceUi(idle()) }
+        if (next == null) { _ui.value = VoiceUi(idle()) }
         return next
     }
 

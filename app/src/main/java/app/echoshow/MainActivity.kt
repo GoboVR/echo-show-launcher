@@ -7,7 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -210,6 +213,7 @@ private fun EchoApp(
                 )
             }
         }
+        TapToCancel()
         VoiceOverlay(Modifier.align(Alignment.BottomCenter))
         ListeningBar(Modifier.align(Alignment.TopCenter))
         VolumeSlider(Modifier.align(Alignment.TopCenter).padding(top = 18.dp))
@@ -291,6 +295,15 @@ private fun localIp(): String = runCatching {
         .flatMap { it.inetAddresses.toList() }.firstOrNull { it is java.net.Inet4Address && !it.isLoopbackAddress }?.hostAddress
 }.getOrNull() ?: "this-device"
 
+/** While the assistant is listening, thinking or speaking, a tap anywhere cancels it. */
+@Composable
+private fun TapToCancel() {
+    val vs = app.echoshow.assist.VoiceSatellite.instance.collectAsState().value ?: return
+    val ui by vs.ui.collectAsState()
+    if (!ui.visible) return
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { vs.cancel() } })
+}
+
 /** Bottom banner while the voice satellite is listening, thinking or answering. */
 @Composable
 private fun VoiceOverlay(modifier: Modifier) {
@@ -305,6 +318,7 @@ private fun VoiceOverlay(modifier: Modifier) {
     }
     androidx.compose.foundation.layout.Column(
         modifier.padding(bottom = 24.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .clickable { vs.cancel() }   // tap the banner to dismiss
             .background(Color(0xE6101418)).padding(horizontal = 28.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

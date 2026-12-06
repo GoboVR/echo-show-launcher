@@ -25,10 +25,10 @@ class Settings(ctx: Context) {
 
     /**
      * At night: false = black screen with only a dim red clock (best for a bedroom
-     * and for burn-in); true = keep playing night-tagged videos, very dim.
+     * and for burn-in); true (default) = keep playing night-tagged videos, very dim.
      */
     var nightVideo: Boolean
-        get() = p.getBoolean("night_video", false)
+        get() = p.getBoolean("night_video", true)
         set(v) = p.edit().putBoolean("night_video", v).apply()
 
     fun sources(): Set<VideoSource> = buildSet {
