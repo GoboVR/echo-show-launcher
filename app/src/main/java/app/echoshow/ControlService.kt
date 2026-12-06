@@ -23,13 +23,18 @@ import java.net.URLDecoder
  */
 class ControlService : Service() {
     @Volatile private var server: ServerSocket? = null
+    private var voice: app.echoshow.assist.VoiceSatellite? = null
+    private var sendspin: app.echoshow.sendspin.SendspinPlayer? = null
 
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Timekeeper.init(this)
         ConfigStore.init(this)
+        VolumeControl.init(this)
         HaClient.init(this)
+        if (sendspin == null) sendspin = app.echoshow.sendspin.SendspinPlayer(applicationContext, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.e("Sendspin", "failed", e) })).also { it.start() }
+        if (voice == null) voice = app.echoshow.assist.VoiceSatellite(applicationContext, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.e("VoiceSatellite", "failed", e) })).also { app.echoshow.assist.VoiceSatellite.instance.value = it; it.start() }
         HaClient.startListening()
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("ctl", "Timer control", NotificationManager.IMPORTANCE_MIN))
@@ -108,9 +113,33 @@ class ControlService : Service() {
                 .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
             200 to JSONArray().also { a -> l.forEach { a.put(JSONObject().put("pkg", it.first).put("label", it.second)) } }.toString()
         }
+        "/api/assist" -> { assistTrigger(); 200 to JSONObject().put("ok", true).toString() }
+        "/api/miclevel" -> 200 to micLevels()
         "/api/newcode" -> { ConfigStore.newPairCode(); 200 to JSONObject().put("ok", true).toString() }
         else -> 404 to JSONObject().put("error", "not found").toString()
     }
+
+    /** Diagnostic: plays a tone and records 1.2 s from each microphone source, so we can see which source hears the room. */
+    private fun micLevels(): String {
+        val out = JSONObject()
+        val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 100)
+        for ((name, src) in listOf("default" to 0, "mic" to 1, "camcorder" to 5, "voice_recognition" to 6, "voice_communication" to 7, "unprocessed" to 9)) {
+            try {
+                val rate = 16000; val min = android.media.AudioRecord.getMinBufferSize(rate, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                val rec = android.media.AudioRecord(src, rate, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 8192))
+                if (rec.state != android.media.AudioRecord.STATE_INITIALIZED) { out.put(name, "not available"); rec.release(); continue }
+                rec.startRecording(); tone.startTone(android.media.ToneGenerator.TONE_DTMF_1, 900)
+                val buf = ShortArray(1600); var peak = 0; val end = System.currentTimeMillis() + 1200
+                while (System.currentTimeMillis() < end) { val n = rec.read(buf, 0, buf.size); for (i in 0 until n) peak = maxOf(peak, kotlin.math.abs(buf[i].toInt())) }
+                rec.stop(); rec.release(); tone.stopTone()
+                out.put(name, "%.4f".format(peak / 32768.0))
+            } catch (e: Exception) { out.put(name, "error: " + e.message) }
+        }
+        tone.release()
+        return out.toString()
+    }
+
+    private fun assistTrigger() { app.echoshow.assist.VoiceSatellite.instance.value?.trigger() }
 
     private fun route(path: String, q: Map<String, String>): Pair<Int, JSONObject> = when (path) {
         "/timer" -> {

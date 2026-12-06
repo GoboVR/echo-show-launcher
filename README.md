@@ -65,6 +65,15 @@ GET /alarm/delete?id=<id>      GET /alarm/enable?id=<id>&on=false
 GET /status                    GET /stop   (silence a ringing alarm)
 ```
 
+## Voice assistant, music speaker and games
+- **Voice assistant** (off by default): the Echo is an **ESPHome voice satellite**. Turn it on in the setup page and Home Assistant discovers it (ESPHome integration, port 6053); add it there like any ESP32 satellite. The wake word (Hey Jarvis, Okay Nabu, Alexa or Hey Mycroft, also selectable in Home Assistant) is detected on the Echo with [openWakeWord](https://github.com/dscripka/openWakeWord) and ONNX Runtime; nothing leaves the Echo before it. Then your speech streams to your Home Assistant Assist pipeline and the answer plays on the Echo. Home Assistant can also send announcements and start conversations, voice timers appear on the Echo's own timer list, and a Home Assistant media player controls the volume. The hardware mic switch always disables it. It needs the microphone permission, and the Echo's microphone is quiet, so there is a "Microphone gain" setting.
+- **Music speaker:** the Echo shows up as a [Sendspin](https://www.music-assistant.io) player (for example in Music Assistant) on port 8928. While it plays, the clock screen shows the cover art, title, artist and previous/play/stop/next buttons.
+- **Games:** see [`games/`](games/README.md) for patches that make old Android games fill the screen (bring your own APKs).
+
+The volume buttons and a Home Assistant / Music Assistant volume change show an on-screen slider on the clock screen.
+
+Setting this up with an AI assistant? See [`CLAUDE.md`](CLAUDE.md).
+
 ## Build
 Android SDK (platform 35), JDK 17, Gradle wrapper included. Create `local.properties` with `sdk.dir=...`, then:
 ```
@@ -79,6 +88,8 @@ The release build is signed with the debug key (sideloading only).
 - `res/raw/apple_root_ca.pem`: Apple root CA, trusted only for `sylvan.apple.com` so Apple's video host works.
 - `assets/adblock/hosts.txt`: domains merged from the StevenBlack hosts list and the Peter Lowe ad server list, with parent-covered entries removed.
 
+- `app/src/main/assets/wakeword/`: openWakeWord feature models and wake-word models. The pre-trained wake-word models from openWakeWord are licensed **CC BY-NC-SA 4.0 (non-commercial)**; the `ok_nabu` model comes from the microWakeWord project. Check their licences before using this commercially.
+
 ## Root helpers (optional, needs `adb root` once)
 
 `device/` holds two tiny init services for a userdebug LineageOS build; install with `adb root && adb remount`, push `*.sh` to `/system/bin/` (chmod 755) and `*.rc` to `/system/etc/init/`, then reboot:
@@ -86,4 +97,4 @@ The release build is signed with the debug key (sideloading only).
 - `camcover`: the Show's camera slider acts as a screen power switch (closed = screen off, open = on).
 - `closeapps`: when the launcher is shown, force-stops every other launchable app (the launcher writes the package list to `Android/data/app.echoshow/files/closeapps`). The Show has about 1 GB RAM.
 
-Also, to stop the mute button from sleeping the screen, change `key 116   POWER` to `key 116   F24` in `/system/usr/keylayout/Generic.kl`.
+Also, to stop the mute button from sleeping the screen, change `key 116   POWER` to `key 116   BUTTON_16` in `/system/usr/keylayout/Generic.kl` (any valid key name that does nothing; an unknown name such as `F24` makes Android reject the whole file and the volume buttons stop working).

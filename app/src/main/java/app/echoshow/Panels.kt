@@ -8,6 +8,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
+import app.echoshow.sendspin.SendspinPlayer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,6 +59,37 @@ fun HomePanel(ambient: Ambient, onLongPress: () -> Unit = {}) {
     ) {
         ClockFace(ambient.clockColor, Modifier.align(Alignment.Center))
         TimerChips(Modifier.align(Alignment.BottomCenter).padding(bottom = 30.dp), ambient.clockColor)
+        NowPlayingCard(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 16.dp))
+    }
+}
+
+/** Shown on the clock screen while a Sendspin server (e.g. Music Assistant) plays to this Echo. */
+@Composable
+fun NowPlayingCard(modifier: Modifier = Modifier) {
+    val player = SendspinPlayer.instance.collectAsState().value ?: return
+    val now by player.nowPlaying.collectAsState()
+    val n = now ?: return
+    val art by produceState<ImageBitmap?>(null, n.artwork) {
+        value = n.artwork?.let { b -> withContext(Dispatchers.Default) {
+            runCatching { android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull()
+        } }
+    }
+    Row(
+        modifier.background(Color(0xCC000000), androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        art?.let { Image(it, null, Modifier.size(72.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))) }
+        Column(Modifier.padding(horizontal = 12.dp).widthIn(max = 230.dp)) {
+            Text(n.title ?: "Playing", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            n.artist?.let { Text(it, color = Color(0xFFB8C2CC), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                fun has(c: String) = c in n.commands
+                if (has("previous")) TransportButton("previous") { player.command("previous") }
+                if (n.playing) { val stop = if (has("stop")) "stop" else "pause"; if (has(stop)) TransportButton("stop") { player.command(stop) } }
+                else if (has("play")) TransportButton("play") { player.command("play") }
+                if (has("next")) TransportButton("next") { player.command("next") }
+            }
+        }
     }
 }
 
@@ -178,5 +213,28 @@ fun BrowserPanel(active: Boolean, onClose: () -> Unit, registerBack: ((() -> Boo
                 }) { Text("Discard") }
             },
         )
+    }
+}
+
+/** A round playback button with a drawn icon (previous, play, stop, next). */
+@Composable
+fun TransportButton(kind: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0x33FFFFFF)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(22.dp)) {
+            val w = size.width; val h = size.height; val c = Color.White
+            fun tri(x1: Float, x2: Float) = androidx.compose.ui.graphics.Path().apply { moveTo(w * x1, h * .15f); lineTo(w * x2, h * .5f); lineTo(w * x1, h * .85f); close() }
+            when (kind) {
+                "play" -> drawPath(tri(.22f, .88f), c)
+                "stop" -> drawRoundRect(c, androidx.compose.ui.geometry.Offset(w * .15f, h * .15f), androidx.compose.ui.geometry.Size(w * .7f, h * .7f), androidx.compose.ui.geometry.CornerRadius(w * .1f))
+                "next" -> { drawPath(tri(.1f, .7f), c); drawRect(c, androidx.compose.ui.geometry.Offset(w * .76f, h * .15f), androidx.compose.ui.geometry.Size(w * .14f, h * .7f)) }
+                "previous" -> {
+                    drawRect(c, androidx.compose.ui.geometry.Offset(w * .1f, h * .15f), androidx.compose.ui.geometry.Size(w * .14f, h * .7f))
+                    drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(w * .9f, h * .15f); lineTo(w * .3f, h * .5f); lineTo(w * .9f, h * .85f); close() }, c)
+                }
+            }
+        }
     }
 }

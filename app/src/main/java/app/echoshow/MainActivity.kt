@@ -6,6 +6,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +62,7 @@ class MainActivity : ComponentActivity() {
         ConfigStore.init(this)
         HaClient.init(this)
         ControlService.start(this)
+        if (ConfigStore.config.value.voiceAssist && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7)
         val settings = Settings(this)
         val ambient = AmbientLight(this).flow
         setContent {
@@ -68,6 +71,24 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<String>, res: IntArray) {
+        super.onRequestPermissionsResult(code, perms, res)
+        app.echoshow.assist.VoiceSatellite.instance.value?.refresh()
+    }
+
+    /** Volume buttons: change the media volume ourselves and show our own slider (no Android volume popup). */
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+            VolumeControl.step(if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)
+            VolumeControl.show()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) true else super.onKeyUp(keyCode, event)
 
     override fun onResume() {
         super.onResume()
@@ -159,6 +180,10 @@ private fun EchoApp(
     }
 
     val micMuted = rememberMicMuted()
+    LaunchedEffect(cfg.voiceAssist) {
+        if (cfg.voiceAssist && activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            activity.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7)
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // One long-lived video layer under the pager: it is never destroyed when swiping away, so coming
         // back does not need a new decoder (that produced a frozen frame). Other pages are opaque and cover it.
@@ -185,6 +210,9 @@ private fun EchoApp(
                 )
             }
         }
+        VoiceOverlay(Modifier.align(Alignment.BottomCenter))
+        ListeningBar(Modifier.align(Alignment.TopCenter))
+        VolumeSlider(Modifier.align(Alignment.TopCenter).padding(top = 18.dp))
         if (micMuted) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(8.dp).background(Color(0xFFE53935)))
         }
@@ -262,3 +290,87 @@ private fun localIp(): String = runCatching {
     java.net.NetworkInterface.getNetworkInterfaces().toList().filter { !it.isLoopback && it.isUp }
         .flatMap { it.inetAddresses.toList() }.firstOrNull { it is java.net.Inet4Address && !it.isLoopbackAddress }?.hostAddress
 }.getOrNull() ?: "this-device"
+
+/** Bottom banner while the voice satellite is listening, thinking or answering. */
+@Composable
+private fun VoiceOverlay(modifier: Modifier) {
+    val vs = app.echoshow.assist.VoiceSatellite.instance.collectAsState().value ?: return
+    val ui by vs.ui.collectAsState()
+    if (!ui.visible) return
+    val label = when (ui.phase) {
+        app.echoshow.assist.VoicePhase.LISTENING -> "Listening…"
+        app.echoshow.assist.VoicePhase.PROCESSING -> ui.transcript.ifBlank { "Thinking…" }
+        app.echoshow.assist.VoicePhase.ERROR -> ui.error ?: "Error"
+        else -> ui.response
+    }
+    androidx.compose.foundation.layout.Column(
+        modifier.padding(bottom = 24.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .background(Color(0xE6101418)).padding(horizontal = 28.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (ui.phase == app.echoshow.assist.VoicePhase.PROCESSING && ui.transcript.isNotBlank()) {
+            androidx.compose.material3.Text("Thinking…", color = Color(0xFF8A97A5), style = MaterialTheme.typography.bodySmall)
+        }
+        androidx.compose.material3.Text(label, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 4)
+        if (ui.phase == app.echoshow.assist.VoicePhase.RESPONDING && ui.transcript.isNotBlank()) {
+            androidx.compose.material3.Text(ui.transcript, color = Color(0xFF8A97A5), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        }
+    }
+}
+
+/** Animated light-blue / dark-blue bar along the top edge while the voice assistant is listening. */
+@Composable
+private fun ListeningBar(modifier: Modifier) {
+    val vs = app.echoshow.assist.VoiceSatellite.instance.collectAsState().value ?: return
+    val ui by vs.ui.collectAsState()
+    if (ui.phase != app.echoshow.assist.VoicePhase.LISTENING) return
+    val shift by androidx.compose.animation.core.rememberInfiniteTransition(label = "listen").animateFloat(
+        initialValue = 0f, targetValue = 960f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "shift",
+    )
+    val brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+        0f to Color(0xFF4FC3F7), 0.5f to Color(0xFF0D47A1), 1f to Color(0xFF4FC3F7),
+        startX = shift - 960f, endX = shift, tileMode = androidx.compose.ui.graphics.TileMode.Repeated,
+    )
+    Box(modifier.fillMaxWidth().height(8.dp).background(brush))
+}
+
+/** Our own volume slider: pops up for a few seconds when a volume button is pressed or the volume changes from Home Assistant / Music Assistant. */
+@Composable
+private fun VolumeSlider(modifier: Modifier) {
+    val level by VolumeControl.level.collectAsState()
+    val muted by VolumeControl.muted.collectAsState()
+    val signal by VolumeControl.showSignal.collectAsState()
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(signal) {
+        if (signal != 0L) { visible = true; kotlinx.coroutines.delay(2500); visible = false }
+    }
+    if (!visible) return
+    Row(
+        modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(32.dp)).background(Color(0xE6101418)).padding(horizontal = 22.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(26.dp)) {
+            val w = size.width; val h = size.height; val c = Color.White
+            val body = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * .08f, h * .38f); lineTo(w * .3f, h * .38f); lineTo(w * .55f, h * .15f); lineTo(w * .55f, h * .85f); lineTo(w * .3f, h * .62f); lineTo(w * .08f, h * .62f); close()
+            }
+            drawPath(body, c)
+            if (muted || level == 0f) {
+                drawLine(c, androidx.compose.ui.geometry.Offset(w * .68f, h * .35f), androidx.compose.ui.geometry.Offset(w * .95f, h * .65f), 3f)
+                drawLine(c, androidx.compose.ui.geometry.Offset(w * .95f, h * .35f), androidx.compose.ui.geometry.Offset(w * .68f, h * .65f), 3f)
+            } else {
+                val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
+                drawArc(c, -45f, 90f, false, androidx.compose.ui.geometry.Offset(w * .45f, h * .3f), androidx.compose.ui.geometry.Size(w * .3f, h * .4f), style = stroke)
+                if (level > 0.5f) drawArc(c, -50f, 100f, false, androidx.compose.ui.geometry.Offset(w * .45f, h * .15f), androidx.compose.ui.geometry.Size(w * .5f, h * .7f), style = stroke)
+            }
+        }
+        androidx.compose.material3.Slider(
+            value = if (muted) 0f else level,
+            onValueChange = { VolumeControl.set(it); VolumeControl.show() },
+            modifier = Modifier.width(300.dp).padding(horizontal = 12.dp),
+        )
+        androidx.compose.material3.Text("${((if (muted) 0f else level) * 100).toInt()}", color = Color.White, modifier = Modifier.width(34.dp))
+    }
+}

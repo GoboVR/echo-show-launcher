@@ -23,6 +23,16 @@ data class AppConfig(
     val lon: Double? = null,
     val hiddenApps: Set<String> = DEFAULT_HIDDEN_APPS,
     val closeOtherApps: Boolean = true,
+    /** Act as a Sendspin speaker (shows up as a player in Music Assistant). */
+    val sendspin: Boolean = true,
+    /** Name shown in Music Assistant; blank = "Echo Show". */
+    val speakerName: String = "",
+    val sendspinDelayMs: Int = 0,
+    val voiceAssist: Boolean = false,
+    val wakeWord: String = "hey_jarvis",
+    val wakeWordThreshold: Float = 0.5f,
+    val assistPipelineId: String = "",
+    val micGain: Int = 8,
 )
 
 /** Stock system apps that are rarely useful on a Show (hidden from the Apps page, not uninstalled). */
@@ -77,6 +87,8 @@ object ConfigStore {
         .put("lat", c.lat ?: JSONObject.NULL).put("lon", c.lon ?: JSONObject.NULL)
         .put("hiddenApps", JSONArray(c.hiddenApps.toList()))
         .put("closeOtherApps", c.closeOtherApps)
+        .put("sendspin", c.sendspin).put("speakerName", c.speakerName).put("sendspinDelayMs", c.sendspinDelayMs)
+        .put("voiceAssist", c.voiceAssist).put("wakeWord", c.wakeWord).put("wakeWordThreshold", c.wakeWordThreshold.toDouble()).put("assistPipelineId", c.assistPipelineId).put("micGain", c.micGain)
 
     fun fromJson(j: JSONObject): AppConfig {
         fun strs(a: JSONArray?) = a?.let { (0 until it.length()).map { i -> it.getString(i) } }
@@ -89,6 +101,14 @@ object ConfigStore {
             lon = if (j.isNull("lon") || !j.has("lon")) null else j.getDouble("lon"),
             hiddenApps = strs(j.optJSONArray("hiddenApps"))?.toSet() ?: DEFAULT_HIDDEN_APPS,
             closeOtherApps = j.optBoolean("closeOtherApps", true),
+            sendspin = j.optBoolean("sendspin", true),
+            speakerName = j.optString("speakerName", ""),
+            sendspinDelayMs = j.optInt("sendspinDelayMs", 0),
+            voiceAssist = j.optBoolean("voiceAssist", false),
+            wakeWord = j.optString("wakeWord", "hey_jarvis"),
+            wakeWordThreshold = j.optDouble("wakeWordThreshold", 0.5).toFloat(),
+            assistPipelineId = j.optString("assistPipelineId", ""),
+            micGain = j.optInt("micGain", 8),
         )
     }
 }
