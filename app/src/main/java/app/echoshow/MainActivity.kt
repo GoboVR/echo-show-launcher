@@ -209,6 +209,7 @@ private fun EchoApp(
             when (pages.getOrNull(page)) {
                 Page.HOME, null -> HomePanel(ambient, onLongPress = { showSettings = true })
                 Page.TIMERS -> TimersPanel()
+                Page.CALC -> CalcPanel()
                 Page.SCORES -> SportsPanel(active = active)
                 Page.WEATHER -> WeatherPanel(active = active)
                 Page.CALENDAR -> CalendarPanel(active = active)
@@ -225,6 +226,10 @@ private fun EchoApp(
         VoiceOverlay(Modifier.align(Alignment.BottomCenter))
         ListeningBar(Modifier.align(Alignment.TopCenter))
         VolumeSlider(Modifier.align(Alignment.TopCenter).padding(top = 18.dp))
+        // The big clock is on the home page only; other pages get a small time in the bottom-left corner.
+        if (pages.getOrNull(pager.settledPage).let { it != null && it != Page.HOME }) {
+            TopClock(Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp, start = 16.dp))
+        }
         if (micMuted) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(8.dp).background(Color(0xFFE53935)))
         }
@@ -278,6 +283,25 @@ private fun EchoApp(
             },
         )
     }
+}
+
+/** Small time, refreshed every 15 seconds. */
+@Composable
+private fun TopClock(modifier: Modifier) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(15_000L) }
+    }
+    val pattern = if (android.text.format.DateFormat.is24HourFormat(ctx)) "HH:mm" else "h:mm a"
+    val text = remember(now, pattern) { android.text.format.DateFormat.format(pattern, now).toString() }
+    androidx.compose.material3.Text(
+        text,
+        color = Color.White,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .background(Color(0xB3101418)).padding(horizontal = 12.dp, vertical = 4.dp),
+    )
 }
 
 /** True while the Show's hardware mic-mute switch is on (red bar at the top of the screen). */
