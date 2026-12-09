@@ -47,6 +47,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import app.echoshow.youtube.YouTubePanel
 
 /**
  * The Show's home screen. Pages (swipe left/right):
@@ -220,6 +221,7 @@ private fun EchoApp(
                 Page.CALENDAR -> CalendarPanel(active = active)
                 Page.CONTROLS -> ControlsPanel(active = active)
                 Page.APPS -> AppsPanel(refreshKey = resumeCount.value)
+                Page.YOUTUBE -> YouTubePanel(active = active)
                 Page.BROWSER -> BrowserPanel(
                     active = active,
                     onClose = { scope.launch { pager.animateScrollToPage(if (appsIdx >= 0) appsIdx else 0) } },

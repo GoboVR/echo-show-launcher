@@ -45,6 +45,7 @@ enum class Page(val id: String, val label: String) {
     HOME("home", "Home (clock)"), TIMERS("timers", "Timers & alarms"), CALC("calc", "Calculator"), SCORES("scores", "Sports scores (needs Home Assistant)"),
     WEATHER("weather", "Weather"), CALENDAR("calendar", "Calendar (needs Home Assistant)"),
     CONTROLS("controls", "Controls (needs Home Assistant)"), APPS("apps", "Apps"), BROWSER("browser", "Browser"),
+    YOUTUBE("youtube", "YouTube"),
 }
 
 /** Pages that are enabled and can actually work with the current setup. */
