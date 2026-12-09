@@ -185,7 +185,9 @@ private fun EchoApp(
     LaunchedEffect(ambient.brightness) { activity.setBrightness(ambient.brightness) }
     LaunchedEffect(homeSignal.value) { if (homeSignal.value > 0) pager.animateScrollToPage(0) }
     var browserBack by remember { mutableStateOf<(() -> Boolean)?>(null) }
-    BackHandler(enabled = pager.currentPage != 0) {
+    // Always enabled: as the home app, letting back finish the activity just relaunches it (looks like a restart).
+    BackHandler(enabled = true) {
+        if (pager.currentPage == 0) return@BackHandler
         if (pager.currentPage == browserIdx && browserBack?.invoke() == true) return@BackHandler
         scope.launch { pager.animateScrollToPage(if (pager.currentPage == browserIdx && appsIdx >= 0) appsIdx else 0) }
     }
@@ -195,7 +197,10 @@ private fun EchoApp(
         if (cfg.voiceAssist && activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             activity.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7)
     }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
+        // Double tap on any empty spot goes back to the clock screen.
+        detectTapGestures(onDoubleTap = { if (pager.currentPage != 0) scope.launch { pager.animateScrollToPage(0) } })
+    }) {
         // One long-lived video layer under the pager: it is never destroyed when swiping away, so coming
         // back does not need a new decoder (that produced a frozen frame). Other pages are opaque and cover it.
         if (pool.isNotEmpty()) {
