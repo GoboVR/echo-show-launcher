@@ -1,6 +1,5 @@
 package app.echoshow.youtube
 
-import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -8,154 +7,145 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.list.LazyColumn
-import androidx.compose.foundation.lazy.list.items
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.stream.StreamInfoItem
-import org.schabi.newpipe.extractor.search.SearchExtractor
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+
+private val Background = Color(0xFF101418)
+private val CardColor = Color(0xFF1A1F25)
+private val Muted = Color(0xFF8A97A5)
+private val ErrorColor = Color(0xFFFF6B6B)
 
 /**
- * YouTube panel: search, browse results, and play videos.
- * Uses PipePipeExtractor (bundled JAR) for the YouTube backend.
+ * YouTube panel: type a query and see the matching videos.
+ * Search only (stage 1). Playing a video is the next stage.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YouTubePanel(active: Boolean) {
-    val ctx = LocalContext.current
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<YouTubeSearchResult>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
 
-    // Search when query changes (debounced) or on IME action
+    // One place runs the search. A new keystroke cancels the previous run, so a slow answer for an
+    // old query never overwrites the results of the current one.
     LaunchedEffect(query) {
-        if (query.isNotBlank()) {
-            delay(500) // debounce
-            scope.launch { performSearch(query, ctx) }
-        } else {
+        error = null
+        if (query.isBlank()) {
             results = emptyList()
-            error = null
+            loading = false
+            return@LaunchedEffect
         }
+        loading = true
+        delay(500) // wait for the typing to stop
+        when (val outcome = searchYouTube(query.trim())) {
+            is SearchOutcome.Ok -> results = outcome.results
+            is SearchOutcome.Failed -> {
+                results = emptyList()
+                error = outcome.message
+            }
+        }
+        loading = false
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF101418)),
+        modifier = Modifier.fillMaxSize().background(Background),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Search bar
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, top = 16.dp)
-        ) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, top = 16.dp)) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("Search YouTube", color = Color(0xFF8A97A5)) },
+                label = { Text("Search YouTube") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions.Default.copy(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = { scope.launch { performSearch(query, ctx) } }
-                ),
                 modifier = Modifier.fillMaxWidth(),
-                colors = TextFieldDefaults.textFieldColors(
-                    containerColor = Color(0xFF1A1F25),
-                    focusedContainerColor = Color(0xFF1A1F25),
-                    unfocusedContainerColor = Color(0xFF1A1F25),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedContainerColor = CardColor,
+                    unfocusedContainerColor = CardColor,
                     cursorColor = Color.White,
-                    textColor = Color.White,
-                    labelColor = Color(0xFF8A97A5),
-                    focusedLabelColor = Color(0xFF8A97A5),
+                    focusedLabelColor = Muted,
+                    unfocusedLabelColor = Muted,
+                    focusedBorderColor = Muted,
+                    unfocusedBorderColor = Muted,
                 )
             )
         }
 
-        // Error message
         error?.let { msg ->
-            Text(msg, color = Color(0xFFFF6B6B), modifier = Modifier.padding(horizontal = 16.dp), fontSize = 14.sp)
+            Text(msg, color = ErrorColor, modifier = Modifier.padding(horizontal = 16.dp), fontSize = 14.sp)
         }
 
-        // Results list
-        if (loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        when {
+            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Color.White)
             }
-        } else if (results.isNotEmpty()) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp, bottom = 16.dp),
+
+            results.isNotEmpty() -> LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(results, key = { it.videoId }) { result ->
+                items(results) { result ->
                     YouTubeResultCard(result) {
-                        // TODO: navigate to playback screen
+                        // Stage 2: open the player.
                     }
                 }
             }
-        } else if (query.isBlank()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+
+            query.isBlank() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("YouTube", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Light)
-                    Text("Search for videos", color = Color(0xFF8A97A5), fontSize = 16.sp)
+                    Text("Search for videos", color = Muted, fontSize = 16.sp)
                 }
             }
-        } else {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No results", color = Color(0xFF8A97A5), fontSize = 16.sp)
+
+            error == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No results", color = Muted, fontSize = 16.sp)
             }
         }
     }
 }
 
-/** Search result item from YouTube. */
+/** One search result, ready to show. */
 data class YouTubeSearchResult(
     val videoId: String,
     val title: String,
@@ -165,34 +155,40 @@ data class YouTubeSearchResult(
     val viewCount: String?
 )
 
-/** Search YouTube using PipePipeExtractor. */
-private suspend fun performSearch(query: String, ctx: Context): List<YouTubeSearchResult> {
-    return withContext(Dispatchers.IO) {
-        try {
-            val service = ServiceList.YouTube
-            val extractor: SearchExtractor = service.getSearchExtractor(query)
-            val page = extractor.getInitialPage()
-            val items = page.items
-            val results = mutableListOf<YouTubeSearchResult>()
+private sealed interface SearchOutcome {
+    data class Ok(val results: List<YouTubeSearchResult>) : SearchOutcome
+    data class Failed(val message: String) : SearchOutcome
+}
 
-            for (item in items) {
-                if (item is StreamInfoItem) {
-                    val videoId = item.url.substringAfterLast("watch?v=")
-                    val title = item.name ?: "Unknown"
-                    val channel = item.uploaderName ?: "Unknown"
-                    val thumbnailUrl = item.thumbnailUrl ?: ""
-                    val duration = item.duration?.let { formatDuration(it) }
-                    val viewCount = item.viewCount?.let { formatViewCount(it) }
-                    results.add(YouTubeSearchResult(videoId, title, channel, thumbnailUrl, duration, viewCount))
-                }
+/** Search YouTube with PipePipeExtractor. Failures are reported, not turned into "no results". */
+private suspend fun searchYouTube(query: String): SearchOutcome = withContext(Dispatchers.IO) {
+    try {
+        val page = ServiceList.YouTube.getSearchExtractor(query).getInitialPage()
+        val found = page.items
+            .filterIsInstance<StreamInfoItem>()
+            .map { item ->
+                YouTubeSearchResult(
+                    videoId = videoIdOf(item.url),
+                    title = item.name ?: "Untitled",
+                    channel = item.uploaderName.orEmpty(),
+                    thumbnailUrl = item.thumbnailUrl.orEmpty(),
+                    // The extractor writes -1 when the video hides its length or view count.
+                    duration = item.duration.takeIf { it > 0 }?.let(::formatDuration),
+                    viewCount = item.viewCount.takeIf { it > 0 }?.let(::formatViewCount),
+                )
             }
-            results
-        } catch (e: ExtractionException) {
-            emptyList()
-        } catch (e: Exception) {
-            emptyList()
-        }
+        SearchOutcome.Ok(found)
+    } catch (e: ExtractionException) {
+        SearchOutcome.Failed("YouTube could not read the results: ${e.message ?: "unknown reason"}")
+    } catch (e: Exception) {
+        SearchOutcome.Failed("YouTube did not answer: ${e.message ?: "network error"}")
     }
+}
+
+/** The video id from a watch, shorts or mobile link. */
+private fun videoIdOf(url: String): String = when {
+    url.contains("watch?v=") -> url.substringAfter("watch?v=").substringBefore('&')
+    else -> url.substringAfterLast('/').substringBefore('?')
 }
 
 private fun formatDuration(seconds: Long): String {
@@ -202,24 +198,19 @@ private fun formatDuration(seconds: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }
 
-private fun formatViewCount(count: Long): String {
-    return when {
-        count >= 1_000_000 -> "%.1fM".format(count / 1_000_000.0)
-        count >= 1_000 -> "%.1fK".format(count / 1_000.0)
-        else -> count.toString()
-    }
+private fun formatViewCount(count: Long): String = when {
+    count >= 1_000_000 -> "%.1fM".format(count / 1_000_000.0)
+    count >= 1_000 -> "%.1fK".format(count / 1_000.0)
+    else -> count.toString()
 }
 
 @Composable
-fun YouTubeResultCard(
-    result: YouTubeSearchResult,
-    onClick: () -> Unit
-) {
+fun YouTubeResultCard(result: YouTubeSearchResult, onClick: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
             .padding(8.dp)
-            .background(Color(0xFF1A1F25), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .background(CardColor, RoundedCornerShape(12.dp))
             .clickable { onClick() },
         contentAlignment = Alignment.CenterStart
     ) {
@@ -227,21 +218,14 @@ fun YouTubeResultCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Thumbnail
             AsyncImage(
                 url = result.thumbnailUrl,
                 contentDescription = result.title,
-                modifier = Modifier
-                    .size(120.dp, 68.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                modifier = Modifier.size(120.dp, 68.dp).clip(RoundedCornerShape(8.dp))
             )
 
-            // Title & metadata
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 12.dp, end = 12.dp)
-                    .fillMaxWidth(),
+                modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
@@ -252,66 +236,48 @@ fun YouTubeResultCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    result.channel,
-                    color = Color(0xFF8A97A5),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (result.channel.isNotEmpty()) {
+                    Text(
+                        result.channel,
+                        color = Muted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    result.duration?.let {
-                        Text(it, color = Color(0xFF8A97A5), fontSize = 11.sp)
-                    }
-                    result.viewCount?.let {
-                        Text("$it views", color = Color(0xFF8A97A5), fontSize = 11.sp)
-                    }
+                    result.duration?.let { Text(it, color = Muted, fontSize = 11.sp) }
+                    result.viewCount?.let { Text("$it views", color = Muted, fontSize = 11.sp) }
                 }
             }
         }
     }
 }
 
-/** Async image loading using simple HTTP + BitmapFactory (no extra deps). */
+/** Loads a thumbnail with a plain HTTP read and BitmapFactory (no extra dependency). */
 @Composable
-fun AsyncImage(
-    url: String,
-    contentDescription: String,
-    modifier: Modifier = Modifier
-) {
+fun AsyncImage(url: String, contentDescription: String, modifier: Modifier = Modifier) {
     val bitmap by produceState<ImageBitmap?>(null, url) {
-        value = withContext(Dispatchers.IO) {
+        value = if (url.isBlank()) null else withContext(Dispatchers.IO) {
             try {
-                val input = java.net.URL(url).openStream()
-                val bmp = BitmapFactory.decodeStream(input)
-                input.close()
-                if (bmp != null) bmp.asImageBitmap() else null
+                java.net.URL(url).openStream().use { input ->
+                    BitmapFactory.decodeStream(input)?.asImageBitmap()
+                }
             } catch (e: Exception) {
                 null
             }
         }
     }
 
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap,
-            contentDescription = contentDescription,
-            modifier = modifier
-        )
+    val image = bitmap
+    if (image != null) {
+        Image(bitmap = image, contentDescription = contentDescription, modifier = modifier)
     } else {
-        Box(
-            modifier = modifier.background(Color(0xFF2A2F35)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Videocam.vector,
-                contentDescription = contentDescription,
-                tint = Color(0xFF5A6A7A),
-                modifier = Modifier.size(32.dp)
-            )
+        Box(modifier.background(CardColor), contentAlignment = Alignment.Center) {
+            Text("▶", color = Muted, fontSize = 24.sp)
         }
     }
 }
