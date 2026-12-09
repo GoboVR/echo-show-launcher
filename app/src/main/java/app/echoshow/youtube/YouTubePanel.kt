@@ -86,7 +86,7 @@ fun YouTubePanel(active: Boolean) {
         modifier = Modifier.fillMaxSize().background(Background),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, top = 16.dp)) {
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -118,7 +118,7 @@ fun YouTubePanel(active: Boolean) {
             }
 
             results.isNotEmpty() -> LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, bottom = 16.dp),
+                modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(results) { result ->

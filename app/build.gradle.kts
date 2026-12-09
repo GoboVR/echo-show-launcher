@@ -40,9 +40,6 @@ android {
     buildFeatures { compose = true; buildConfig = true }
 }
 
-// Local JARs for PipePipeExtractor (YouTube panel)
-def extractorJar = rootProject.file("libs/extractor-v5.6.2.jar")
-def timeagoJar = rootProject.file("libs/timeago-parser-v5.6.2.jar")
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
@@ -68,9 +65,9 @@ dependencies {
     implementation("io.ktor:ktor-server-websockets:2.3.12")
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")
 
-    // YouTube panel: local PipePipeExtractor + timeago-parser JARs (built at Java 17 on laptop)
-    implementation(files(extractorJar))
-    implementation(files(timeagoJar))
+    // YouTube panel: local PipePipeExtractor + timeago-parser JARs, kept at the repository root
+    implementation(files(rootProject.file("libs/extractor-v5.6.2.jar")))
+    implementation(files(rootProject.file("libs/timeago-parser-v5.6.2.jar")))
 
     // Extras needed by PipePipeExtractor / SABR player
     implementation("com.google.protobuf:protobuf-java:4.35.1")
