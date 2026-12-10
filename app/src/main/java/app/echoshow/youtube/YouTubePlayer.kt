@@ -8,18 +8,22 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Slider
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -32,8 +36,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,11 +71,12 @@ import org.schabi.newpipe.extractor.stream.VideoStream
 private data class Playback(val videoUrl: String?, val audioUrl: String?, val problem: String?)
 
 private val Muted = Color(0xFFB8C2CC)
+private val Accent = Color(0xFFE8A33D)
 
 /**
  * Full-screen playback of one search result: the extractor finds the stream URLs, ExoPlayer plays
  * them. A tap shows the controls (play/pause, 10 seconds back or forward, and a seek bar); they go
- * away again after five seconds. ✕ or the back button returns to the results.
+ * away again after five seconds. The close button or the back button returns to the results.
  */
 @Composable
 fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
@@ -82,7 +93,7 @@ fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 android.util.Log.d("EchoYT", "playback error: ${error.errorCodeName}", error)
-                problem = "Playback failed (${error.errorCodeName}). Tap ✕ and try another video."
+                problem = "Playback failed (${error.errorCodeName}). Close the video and try another."
             }
         }
         player.addListener(listener)
@@ -108,7 +119,10 @@ fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
     var touch by remember { mutableIntStateOf(0) }
     var position by remember { mutableLongStateOf(0) }
     var length by remember { mutableLongStateOf(0) }
-    var playing by remember { mutableStateOf(true) }
+    // What the player was told to do, not what it is doing right now: during a seek it stops
+    // playing for a moment while it fetches the new place, and the button must not say "paused".
+    var wantsPlay by remember { mutableStateOf(true) }
+    var buffering by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
 
     // Follow the player while the controls are on screen. While a finger is on the seek bar the bar
@@ -117,7 +131,8 @@ fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
         while (controls && !dragging) {
             position = player.currentPosition
             length = player.duration.coerceAtLeast(0L)
-            playing = player.isPlaying
+            wantsPlay = player.playWhenReady
+            buffering = player.playbackState == Player.STATE_BUFFERING
             delay(400)
         }
     }
@@ -184,38 +199,31 @@ fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    // A 48 dp box: a tap near the glyph (not only on it) must close the video.
-                    Box(
-                        Modifier.size(48.dp).clickable {
-                            touch++
-                            onClose()
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("✕", color = Color.White, fontSize = 26.sp)
+                    CloseButton {
+                        touch++
+                        onClose()
                     }
                 }
 
                 // Play or pause, and jump ten seconds either way.
                 Row(
                     modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(36.dp),
+                    horizontalArrangement = Arrangement.spacedBy(30.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ControlButton("⏪ 10") {
+                    SkipButton(back = true) {
                         touch++
                         player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0L))
                     }
-                    Text(
-                        if (playing) "⏸" else "▶",
-                        color = Color.White,
-                        fontSize = 44.sp,
-                        modifier = Modifier.clickable {
-                            touch++
-                            if (player.isPlaying) player.pause() else player.play()
-                        }.padding(horizontal = 12.dp),
-                    )
-                    ControlButton("10 ⏩") {
+                    PlayPauseButton(
+                        playing = wantsPlay,
+                        buffering = buffering,
+                    ) {
+                        touch++
+                        if (player.playWhenReady) player.pause() else player.play()
+                        wantsPlay = player.playWhenReady
+                    }
+                    SkipButton(back = false) {
                         touch++
                         val end = if (player.duration > 0) player.duration else Long.MAX_VALUE
                         player.seekTo((player.currentPosition + 10_000).coerceAtMost(end))
@@ -229,20 +237,59 @@ fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(clock(position), color = Color.White, fontSize = 13.sp)
-                    Slider(
-                        value = if (length > 0) position.coerceIn(0, length).toFloat() else 0f,
-                        onValueChange = {
-                            dragging = true
-                            touch++
-                            position = it.toLong()
-                        },
-                        onValueChangeFinished = {
-                            player.seekTo(position)
-                            dragging = false
-                        },
-                        valueRange = 0f..(if (length > 0) length.toFloat() else 1f),
-                        modifier = Modifier.weight(1f),
-                    )
+                    Box(
+                        modifier = Modifier.weight(1f).height(44.dp)
+                            .then(
+                                if (length > 0) {
+                                    Modifier.pointerInput(length) {
+                                        seekGestures(
+                                            length = { length },
+                                            onMove = { position = it; dragging = true },
+                                            onRelease = { target ->
+                                                dragging = false
+                                                touch++
+                                                player.seekTo(target)
+                                                android.util.Log.d("EchoYT", "seek to ${target / 1000}s of ${length / 1000}s")
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        val fraction = if (length > 0) {
+                            (position.toFloat() / length).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        Canvas(Modifier.fillMaxWidth().height(24.dp)) {
+                            val y = size.height / 2
+                            val line = 4.dp.toPx()
+                            drawLine(
+                                Color(0x59FFFFFF),
+                                Offset(0f, y),
+                                Offset(size.width, y),
+                                strokeWidth = line,
+                                cap = StrokeCap.Round,
+                            )
+                            if (fraction > 0f) {
+                                drawLine(
+                                    Accent,
+                                    Offset(0f, y),
+                                    Offset(size.width * fraction, y),
+                                    strokeWidth = line,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                            drawCircle(
+                                Color.White,
+                                radius = if (dragging) 9.dp.toPx() else 7.dp.toPx(),
+                                center = Offset(size.width * fraction, y),
+                            )
+                        }
+                    }
                     Text(clock(length), color = Color.White, fontSize = 13.sp)
                 }
             }
@@ -250,15 +297,125 @@ fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
     }
 }
 
-/** A small text button, e.g. "10 back" or "10 forward". */
+/**
+ * The seek bar takes the touch itself, so a tap and a drag behave the same way: the bar follows
+ * the finger, and the video jumps to the place where the finger left the bar.
+ */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.seekGestures(
+    length: () -> Long,
+    onMove: (Long) -> Unit,
+    onRelease: (Long) -> Unit,
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        down.consume()
+        fun at(x: Float): Long =
+            ((x / size.width).coerceIn(0f, 1f) * length()).toLong()
+
+        var target = at(down.position.x)
+        onMove(target)
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull() ?: break
+            if (change.changedToUpIgnoreConsumed()) break
+            if (change.positionChanged()) {
+                target = at(change.position.x)
+                onMove(target)
+                change.consume()
+            }
+        }
+        onRelease(target)
+    }
+}
+
+/** A round box with a drawn play triangle, pause bars or a loading ring. */
 @Composable
-private fun ControlButton(label: String, onClick: () -> Unit) {
-    Text(
-        label,
-        color = Color.White,
-        fontSize = 18.sp,
-        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
-    )
+private fun PlayPauseButton(playing: Boolean, buffering: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(64.dp).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (buffering) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(34.dp),
+                color = Color.White,
+                strokeWidth = 3.dp,
+            )
+        } else {
+            Canvas(Modifier.size(30.dp)) {
+                if (playing) {
+                    val bar = size.width * 0.26f
+                    drawRect(Color.White, Offset(size.width * 0.08f, 0f), Size(bar, size.height))
+                    drawRect(Color.White, Offset(size.width * 0.66f, 0f), Size(bar, size.height))
+                } else {
+                    drawPath(
+                        Path().apply {
+                            moveTo(0f, 0f)
+                            lineTo(size.width, size.height / 2f)
+                            lineTo(0f, size.height)
+                            close()
+                        },
+                        Color.White,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Ten seconds back or forward: a drawn arrow and the number 10. */
+@Composable
+private fun SkipButton(back: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(64.dp).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (back) Arrow(left = true)
+            Text("10", color = Color.White, fontSize = 16.sp)
+            if (!back) Arrow(left = false)
+        }
+    }
+}
+
+/** A small filled triangle that points left or right. */
+@Composable
+private fun Arrow(left: Boolean) {
+    Canvas(Modifier.size(11.dp)) {
+        drawPath(
+            Path().apply {
+                if (left) {
+                    moveTo(size.width, 0f)
+                    lineTo(0f, size.height / 2f)
+                    lineTo(size.width, size.height)
+                } else {
+                    moveTo(0f, 0f)
+                    lineTo(size.width, size.height / 2f)
+                    lineTo(0f, size.height)
+                }
+                close()
+            },
+            Color.White,
+        )
+    }
+}
+
+/** A drawn cross, in a 48 dp box so a tap near it still closes the video. */
+@Composable
+private fun CloseButton(onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(20.dp)) {
+            val stroke = 2.5.dp.toPx()
+            drawLine(Color.White, Offset(0f, 0f), Offset(size.width, size.height), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(Color.White, Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = stroke, cap = StrokeCap.Round)
+        }
+    }
 }
 
 /** Minutes and seconds, or hours, minutes and seconds for a long video. */
