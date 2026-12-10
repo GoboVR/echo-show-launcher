@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -60,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -204,21 +206,36 @@ private fun EchoApp(
     val pager = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
     var showPages by remember { mutableStateOf(false) }
+    // Darkness over the page for a moment when a far page is switched to (see jump).
+    val flash = remember { Animatable(0f) }
 
     LaunchedEffect(ambient.brightness) { activity.setBrightness(ambient.brightness) }
-    LaunchedEffect(homeSignal.value) { if (homeSignal.value > 0) { showPages = false; pager.animateScrollToPage(0) } }
     var browserBack by remember { mutableStateOf<(() -> Boolean)?>(null) }
-    // Go to a page with a short slide, so the move is seen instead of a hard cut.
+    /**
+     * Go to a page. A neighbour slides in. A far page is switched to at once, covered by a short
+     * fade: sliding through the pages in between builds and draws every one of them, and this
+     * device lags while it does that.
+     */
     val jump: (Int) -> Unit = { target ->
-        scope.launch { pager.animateScrollToPage(target, animationSpec = tween(360, easing = FastOutSlowInEasing)) }
+        val from = pager.currentPage
         showPages = false
+        scope.launch {
+            if (kotlin.math.abs(target - from) <= 1) {
+                pager.animateScrollToPage(target, animationSpec = tween(300, easing = FastOutSlowInEasing))
+            } else {
+                pager.scrollToPage(target)
+                flash.snapTo(0.75f)
+                flash.animateTo(0f, tween(190))
+            }
+        }
     }
+    LaunchedEffect(homeSignal.value) { if (homeSignal.value > 0) jump(0) }
     // Always enabled: as the home app, letting back finish the activity just relaunches it (looks like a restart).
     BackHandler(enabled = true) {
         if (showPages) { showPages = false; return@BackHandler }
         if (pager.currentPage == 0) return@BackHandler
         if (pager.currentPage == browserIdx && browserBack?.invoke() == true) return@BackHandler
-        scope.launch { pager.animateScrollToPage(if (pager.currentPage == browserIdx && appsIdx >= 0) appsIdx else 0) }
+        jump(if (pager.currentPage == browserIdx && appsIdx >= 0) appsIdx else 0)
     }
 
     val micMuted = rememberMicMuted()
@@ -252,11 +269,13 @@ private fun EchoApp(
                 Page.YOUTUBE -> YouTubePanel(active = active)
                 Page.BROWSER -> BrowserPanel(
                     active = active,
-                    onClose = { scope.launch { pager.animateScrollToPage(if (appsIdx >= 0) appsIdx else 0) } },
+                    onClose = { jump(if (appsIdx >= 0) appsIdx else 0) },
                     registerBack = { browserBack = it },
                 )
             }
         }
+        // Covers the cut when a far page is switched to. Drawn under the clock and the bar.
+        PageFlash(flash)
         TapToCancel()
         VoiceOverlay(Modifier.align(Alignment.BottomCenter))
         ListeningBar(Modifier.align(Alignment.TopCenter))
@@ -269,44 +288,13 @@ private fun EchoApp(
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(8.dp).background(Color(0xFFE53935)))
         }
         // Page bar: tap a dot to jump to that page, or tap "Pages" for the whole list by name.
-        Row(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp)
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-                .background(Color(0x59000000))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            repeat(pages.size) { i ->
-                val on = i == pager.currentPage
-                // The dot grows and brightens when its page is chosen; a tap shows a round ripple.
-                val dotSize by animateDpAsState(if (on) 9.dp else 6.dp, tween(180), label = "dotSize")
-                val dotAlpha by animateFloatAsState(if (on) 0.9f else 0.3f, tween(180), label = "dotAlpha")
-                Box(
-                    Modifier.width(26.dp).height(26.dp).clip(CircleShape)
-                        .clickable(enabled = !on, onClick = { jump(i) }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(dotSize).clip(CircleShape).background(Color.White.copy(alpha = dotAlpha)))
-                }
-            }
-            val press = remember { MutableInteractionSource() }
-            val pressed by press.collectIsPressedAsState()
-            // The button lights up while a finger is on it, so a tap is answered straight away.
-            val buttonColor by animateColorAsState(
-                if (pressed) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.14f),
-                tween(120), label = "pagesButton",
-            )
-            Box(
-                Modifier.padding(start = 4.dp).height(26.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(13.dp))
-                    .background(buttonColor)
-                    .clickable(interactionSource = press, indication = ripple(), onClick = { showPages = true })
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                androidx.compose.material3.Text("Pages", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-            }
-        }
+        PageBar(
+            pager = pager,
+            count = pages.size,
+            onPick = { jump(it) },
+            onPages = { showPages = true },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
         // The card grows in and fades out, so the change of screen is soft.
         androidx.compose.animation.AnimatedVisibility(
             visible = showPages,
@@ -354,6 +342,65 @@ private fun EchoApp(
             },
         )
     }
+}
+
+/**
+ * The dots and the Pages button. This is a composable of its own so that the dot animation only
+ * redraws the bar, not the whole screen with the page in it.
+ */
+@Composable
+private fun PageBar(
+    pager: androidx.compose.foundation.pager.PagerState,
+    count: Int,
+    onPick: (Int) -> Unit,
+    onPages: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val current = pager.currentPage
+    Row(
+        modifier.padding(bottom = 2.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+            .background(Color(0x59000000))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(count) { i ->
+            val on = i == current
+            // The dot grows and brightens when its page is chosen; a tap shows a round ripple.
+            val dotSize by animateDpAsState(if (on) 9.dp else 6.dp, tween(180), label = "dotSize")
+            val dotAlpha by animateFloatAsState(if (on) 0.9f else 0.3f, tween(180), label = "dotAlpha")
+            Box(
+                Modifier.width(26.dp).height(26.dp).clip(CircleShape)
+                    .clickable(enabled = !on, onClick = { onPick(i) }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(dotSize).clip(CircleShape).background(Color.White.copy(alpha = dotAlpha)))
+            }
+        }
+        val press = remember { MutableInteractionSource() }
+        val pressed by press.collectIsPressedAsState()
+        // The button lights up while a finger is on it, so a tap is answered straight away.
+        val buttonColor by animateColorAsState(
+            if (pressed) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.14f),
+            tween(120), label = "pagesButton",
+        )
+        Box(
+            Modifier.padding(start = 4.dp).height(26.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(13.dp))
+                .background(buttonColor)
+                .clickable(interactionSource = press, indication = ripple(), onClick = onPages)
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.material3.Text("Pages", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+        }
+    }
+}
+
+/** Black cover over the page while a far page is switched to. The alpha is set at draw time, so the screen does not recompose. */
+@Composable
+private fun PageFlash(flash: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = flash.value }.background(Color.Black))
 }
 
 /** "Go to page" overlay: every enabled page by name, so a far page needs one tap instead of many swipes. */
