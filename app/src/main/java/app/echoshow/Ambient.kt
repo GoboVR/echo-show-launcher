@@ -66,6 +66,16 @@ private class Tracker {
         }
         return Ambient(lux, mode, brightnessFor(lux), colorFor(lux))
     }
+
+    /**
+     * First guess from the clock of the day. No hysteresis here: at 23:00 it must be night at once,
+     * not turn into night after a few more readings.
+     */
+    fun start(lux: Float): Ambient {
+        smooth = lux
+        mode = when { lux >= 40f -> Mode.DAY; lux < 5f -> Mode.NIGHT; else -> Mode.DUSK }
+        return Ambient(lux, mode, brightnessFor(lux), colorFor(lux))
+    }
 }
 
 /**
@@ -97,17 +107,24 @@ class AmbientLight(private val ctx: Context) {
             lastAt = now
             trySend(a)
         }
-        if (sm == null || sensor == null) {
-            launch {
-                while (isActive) {
-                    push(tracker.update(fallbackLux()))
-                    delay(60_000)
-                }
+        // Start from the clock of the day. This Echo's light sensor is an "on-change" sensor: in a
+        // steady room it can say nothing for hours, and right after a start it said nothing at all,
+        // so the screen sat at the bright daytime default all night. The first real reading replaces
+        // this guess.
+        push(tracker.start(fallbackLux()))
+        var sensorSpoke = false
+        launch {
+            while (isActive) {
+                delay(60_000L)
+                // Until the sensor gives one reading, keep the guess in step with the clock.
+                if (!sensorSpoke) push(tracker.update(fallbackLux()))
             }
-            awaitClose { }
-        } else {
+        }
+
+        if (sm != null && sensor != null) {
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(e: SensorEvent) {
+                    sensorSpoke = true
                     push(tracker.update(e.values[0]))
                 }
 
@@ -115,6 +132,8 @@ class AmbientLight(private val ctx: Context) {
             }
             sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
             awaitClose { sm.unregisterListener(listener) }
+        } else {
+            awaitClose { }
         }
     }.conflate()
 
