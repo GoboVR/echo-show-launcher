@@ -27,6 +27,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,7 +78,7 @@ private val ErrorColor = Color(0xFFFF6B6B)
  * YouTube panel: type a query, scroll through the matching videos and tap one to play it.
  */
 @Composable
-fun YouTubePanel(active: Boolean) {
+fun YouTubePanel(active: Boolean, onPlayerChange: (Boolean) -> Unit = {}) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<YouTubeSearchResult>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -87,6 +88,9 @@ fun YouTubePanel(active: Boolean) {
     var loadingMore by remember { mutableStateOf(false) }
     val session = remember { SearchSession() }
     val listState = rememberLazyListState()
+    // The page bar and the small clock hide while a video is on, so nothing covers its controls.
+    LaunchedEffect(playing != null) { onPlayerChange(playing != null) }
+    DisposableEffect(Unit) { onDispose { onPlayerChange(false) } }
     // True while the big search field is on screen. After a search it shrinks to a small bar, so
     // the field is not in the screen any more and the keyboard cannot stay over the results.
     var editing by remember { mutableStateOf(false) }

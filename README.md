@@ -26,7 +26,7 @@ A small, light launcher for an Echo Show 5 (960x480, 32-bit ARM, about 1 GB RAM)
 6. **Calendar** (needs Home Assistant): today and the next days from the Home Assistant calendars you choose.
 7. **Controls** (needs Home Assistant): big tiles for the lights, switches, scenes and scripts you choose (tap to toggle or run, long-press a light for brightness).
 8. **Apps**: every launchable app on the device, except the ones you hide.
-9. **YouTube**: search YouTube, scroll past the last card for more results, and tap a video to play it full screen. Playback takes a muxed H.264 stream when YouTube offers one, and otherwise joins a video track and a separate audio track; no account is used.
+9. **YouTube**: search YouTube, scroll past the last card for more results, and tap a video to play it full screen. Tap the video for play/pause, 10 seconds back or forward, and a seek bar; the bar hides after five seconds. Playback takes H.264 (the Show has no VP9 or AV1 decoder), up to 1080p; no account is used.
 10. **Browser**: a small WebView browser with domain-level ad blocking (a bundled blocklist plus hiding of common empty ad slots). Pressing X asks whether to keep the tab (more RAM) or discard it.
 
 ## Setup

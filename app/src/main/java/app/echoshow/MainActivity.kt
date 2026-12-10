@@ -217,6 +217,9 @@ private fun EchoApp(
     val pool = remember(all, stableMode, sources) { Aerial.pool(all, stableMode, sources) }
     val night = stableMode == Mode.NIGHT
     var showSettings by remember { mutableStateOf(false) }
+    // True while a YouTube video fills the screen. The page bar and the small clock go away then,
+    // so nothing covers the video controls, and a swipe cannot leave the video by accident.
+    var playerOpen by remember { mutableStateOf(false) }
     val showVideo = videoOn && pool.isNotEmpty() && (!night || nightVideo)
     val cfg by ConfigStore.config.collectAsState()
     val haOn by HaClient.configuredFlow.collectAsState()
@@ -311,7 +314,7 @@ private fun EchoApp(
             state = pager,
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
-            userScrollEnabled = swipeOn && !showSettings,
+            userScrollEnabled = swipeOn && !showSettings && !playerOpen,
             flingBehavior = PagerDefaults.flingBehavior(
                 state = pager,
                 snapAnimationSpec = tween(200, easing = FastOutSlowInEasing),
@@ -327,7 +330,7 @@ private fun EchoApp(
                 Page.CALENDAR -> CalendarPanel(active = active)
                 Page.CONTROLS -> ControlsPanel(active = active)
                 Page.APPS -> AppsPanel(refreshKey = resumeCount.value)
-                Page.YOUTUBE -> YouTubePanel(active = active)
+                Page.YOUTUBE -> YouTubePanel(active = active, onPlayerChange = { playerOpen = it })
                 Page.BROWSER -> BrowserPanel(
                     active = active,
                     onClose = { jump(if (appsIdx >= 0) appsIdx else 0) },
@@ -343,12 +346,12 @@ private fun EchoApp(
         VolumeSlider(Modifier.align(Alignment.TopCenter).padding(top = 18.dp))
         // The big clock is on the home page only; other pages get a small time in the bottom-left corner.
         // TopClock follows the pager itself, so a page change does not rebuild the screen.
-        TopClock(pager, Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp, start = 16.dp))
+        if (!playerOpen) TopClock(pager, Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp, start = 16.dp))
         if (micMuted) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(8.dp).background(Color(0xFFE53935)))
         }
         // Page bar: tap a dot to jump to that page, or tap "Pages" for the whole list by name.
-        PageBar(
+        if (!playerOpen) PageBar(
             pager = pager,
             count = pages.size,
             onPick = { jump(it) },
