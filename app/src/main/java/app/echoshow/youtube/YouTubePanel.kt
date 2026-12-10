@@ -177,8 +177,11 @@ private suspend fun searchYouTube(query: String): SearchOutcome = withContext(Di
             .firstOrNull { it.name.equals(YoutubeFilters.ALL, ignoreCase = true) }
             ?: throw ExtractionException("no \"all\" search filter in the extractor")
         val handler = factory.fromQuery(query, listOf(allFilter), null)
-        android.util.Log.d("EchoYT", "fetching page for '$query' via ${handler.url}")
-        val page = ServiceList.YouTube.getSearchExtractor(handler).getInitialPage()
+        // getInitialPage() only parses in this fork: the page must be fetched first, or the parser
+        // reads a null document.
+        val extractor = ServiceList.YouTube.getSearchExtractor(handler)
+        extractor.fetchPage()
+        val page = extractor.getInitialPage()
         android.util.Log.d("EchoYT", "got ${page.items.size} items for '$query'")
         val found = page.items
             .filterIsInstance<StreamInfoItem>()
