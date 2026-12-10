@@ -1,6 +1,6 @@
 # Echo Show Launcher
 
-![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![License: GPL--3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Platform: Android 11](https://img.shields.io/badge/platform-Android%2011%20(LineageOS%2018.1)-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/made%20with-Kotlin-7F52B2?logo=kotlin&logoColor=white)
 ![AI-assisted](https://img.shields.io/badge/AI--assisted-Claude%20Code-D97757?logo=claude&logoColor=white)
@@ -14,16 +14,20 @@
 > [!WARNING]
 > **Data use.** The Home panel streams 1080p aerial videos continuously, and they are very large (gigabytes per day). Only use it on an unlimited Wi-Fi plan. To turn the video off, long-press the Home panel and switch off "Aerial video background" (the screen then shows only the clock and uses no video data).
 
+This program is free software under the GNU General Public License v3.0 (see [License](#license)).
+
 A small, light launcher for an Echo Show 5 (960x480, 32-bit ARM, about 1 GB RAM). Swipe left/right between pages. Only the pages that can work with your setup are shown, and you can switch any of them off:
 
 1. **Home**: muted looping aerial videos with a big clock, running timers (with time left) and the next alarm. A light sensor picks day/dusk/night; at night the screen can go black with a dim red clock. A red bar shows at the top while the hardware mic-mute switch is on.
 2. **Timers and alarms**: quick timers (1/5/10/15/30 min or custom) and repeating alarms, set by touch. They ring with a looping sound and a full-screen Stop/Snooze screen, and survive reboots.
-3. **Scores** (needs Home Assistant): a card for every ESPN Team Tracker sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.
-4. **Weather**: current conditions, the next 24 hours and 5 days from Open-Meteo (no API key), for your Home Assistant home location or coordinates you enter.
-5. **Calendar** (needs Home Assistant): today and the next days from the Home Assistant calendars you choose.
-6. **Controls** (needs Home Assistant): big tiles for the lights, switches, scenes and scripts you choose (tap to toggle or run, long-press a light for brightness).
-7. **Apps**: every launchable app on the device, except the ones you hide.
-8. **Browser**: a small WebView browser with domain-level ad blocking (a bundled blocklist plus hiding of common empty ad slots). Pressing X asks whether to keep the tab (more RAM) or discard it.
+3. **Calculator**: a large-key calculator with brackets, and the running result shown before you press `=`.
+4. **Scores** (needs Home Assistant): a card for every ESPN Team Tracker sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.
+5. **Weather**: current conditions, the next 24 hours and 5 days from Open-Meteo (no API key), for your Home Assistant home location or coordinates you enter.
+6. **Calendar** (needs Home Assistant): today and the next days from the Home Assistant calendars you choose.
+7. **Controls** (needs Home Assistant): big tiles for the lights, switches, scenes and scripts you choose (tap to toggle or run, long-press a light for brightness).
+8. **Apps**: every launchable app on the device, except the ones you hide.
+9. **YouTube**: search YouTube and play a video full screen. It takes a muxed H.264 stream when YouTube offers one, and otherwise joins a video track and a separate audio track; no account is used.
+10. **Browser**: a small WebView browser with domain-level ad blocking (a bundled blocklist plus hiding of common empty ad slots). Pressing X asks whether to keep the tab (more RAM) or discard it.
 
 ## Setup
 
@@ -84,6 +88,7 @@ adb shell cmd package set-home-activity app.echoshow/.MainActivity   # optional:
 The release build is signed with the debug key (sideloading only).
 
 ## Third-party data
+- `libs/extractor-v5.6.2.jar` and `libs/timeago-parser-v5.6.2.jar`: [PipePipeExtractor](https://github.com/InfinityLoop1308/PipePipeExtractor) v5.6.2, a GPL-3.0 fork of the NewPipe Extractor, built from its source. The YouTube page uses it to search and to resolve the video streams.
 - `assets/aerial/*.json`: video lists in the format used by the AerialViews app (direct links to Apple and Amazon aerial videos; the videos belong to their owners and are streamed, not bundled).
 - `res/raw/apple_root_ca.pem`: Apple root CA, trusted only for `sylvan.apple.com` so Apple's video host works.
 - `assets/adblock/hosts.txt`: domains merged from the StevenBlack hosts list and the Peter Lowe ad server list, with parent-covered entries removed.
@@ -101,3 +106,9 @@ The release build is signed with the debug key (sideloading only).
 Optional noise suppression: the Show ships Android's WebRTC pre-processing library (`/vendor/lib/soundfx/libaudiopreprocessing.so`) but leaves it switched off. To let the voice assistant use it, back up `/vendor/etc/audio_effects.xml`, then (with `adb root && adb remount`) add `<library name="pre_processing" path="libaudiopreprocessing.so"/>` inside `<libraries>` and `<effect name="agc" library="pre_processing" uuid="aa8130e0-66fc-11e0-bad0-0002a5d5c51b"/>` and `<effect name="ns" library="pre_processing" uuid="c06c8400-8e06-11e0-9cb6-0002a5d5c51b"/>` inside `<effects>`, and reboot. It removes steady noise (fans, hum), not other people's voices. Do not run `dumpsys media.audio_flinger` on the Show: it crashes the audio driver and all sound stays dead until a reboot.
 
 Also, to stop the mute button from sleeping the screen, change `key 116   POWER` to `key 116   BUTTON_16` in `/system/usr/keylayout/Generic.kl` (any valid key name that does nothing; an unknown name such as `F24` makes Android reject the whole file and the volume buttons stop working).
+
+## License
+
+This launcher is free software under the **GNU General Public License v3.0** (see [`LICENSE`](LICENSE)). It includes the GPL-3.0 [PipePipeExtractor](https://github.com/InfinityLoop1308/PipePipeExtractor) library, so the whole app is GPL-3.0. The source of this app is this repository. If you pass a modified build to someone, give them its source under the same licence.
+
+Copyright (C) 2026 GoboVR.
