@@ -31,6 +31,16 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("night_video", true)
         set(v) = p.edit().putBoolean("night_video", v).apply()
 
+    /** true = the screen brightness follows the light sensor; false = it stays at [brightnessLevel]. */
+    var brightnessFollow: Boolean
+        get() = p.getBoolean("brightness_follow", true)
+        set(v) = p.edit().putBoolean("brightness_follow", v).apply()
+
+    /** Brightness for the screen when it does not follow the light: 0.05 (very dim) to 1 (full). */
+    var brightnessLevel: Float
+        get() = p.getFloat("brightness_level", 0.6f)
+        set(v) = p.edit().putFloat("brightness_level", v).apply()
+
     fun sources(): Set<VideoSource> = buildSet {
         if (useApple) add(VideoSource.APPLE)
         if (useAmazon) add(VideoSource.AMAZON)

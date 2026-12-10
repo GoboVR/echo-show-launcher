@@ -18,7 +18,7 @@ This program is free software under the GNU General Public License v3.0 (see [Li
 
 A small, light launcher for an Echo Show 5 (960x480, 32-bit ARM, about 1 GB RAM). Swipe left/right between pages. Only the pages that can work with your setup are shown, and you can switch any of them off:
 
-1. **Home**: muted looping aerial videos with a big clock, running timers (with time left) and the next alarm. A light sensor picks day/dusk/night; at night the screen can go black with a dim red clock. A red bar shows at the top while the hardware mic-mute switch is on.
+1. **Home**: muted looping aerial videos with a big clock, running timers (with time left) and the next alarm. A light sensor picks day/dusk/night; at night the screen can go black with a dim red clock. A red bar shows at the top while the hardware mic-mute switch is on. A long press on the clock opens the settings for the video (on or off, Apple or Amazon sources), the video at night, and the brightness (follow the room light, or one fixed level).
 2. **Timers and alarms**: quick timers (1/5/10/15/30 min or custom) and repeating alarms, set by touch. They ring with a looping sound and a full-screen Stop/Snooze screen, and survive reboots.
 3. **Calculator**: a large-key calculator with brackets, and the running result shown before you press `=`.
 4. **Scores** (needs Home Assistant): a card for every ESPN Team Tracker sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.

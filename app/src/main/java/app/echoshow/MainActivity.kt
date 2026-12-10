@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -43,6 +44,9 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -196,11 +200,24 @@ private fun EchoApp(
     LaunchedEffect(ambient.mode) {
         if (ambient.mode != stableMode) { kotlinx.coroutines.delay(120_000L); stableMode = ambient.mode }
     }
-    val pool = remember(all, stableMode) { Aerial.pool(all, stableMode, settings.sources()) }
-    val night = stableMode == Mode.NIGHT
+    // Values the family changes on the Settings screen. Each one is a Compose state, so the screen
+    // reacts at once, and it is written to SharedPreferences, so it survives a restart.
     var videoOn by remember { mutableStateOf(settings.videoEnabled) }
+    var nightVideo by remember { mutableStateOf(settings.nightVideo) }
+    var appleVideos by remember { mutableStateOf(settings.useApple) }
+    var amazonVideos by remember { mutableStateOf(settings.useAmazon) }
+    var followLight by remember { mutableStateOf(settings.brightnessFollow) }
+    var brightnessLevel by remember { mutableStateOf(settings.brightnessLevel) }
+    val sources = remember(appleVideos, amazonVideos) {
+        buildSet {
+            if (appleVideos) add(VideoSource.APPLE)
+            if (amazonVideos) add(VideoSource.AMAZON)
+        }
+    }
+    val pool = remember(all, stableMode, sources) { Aerial.pool(all, stableMode, sources) }
+    val night = stableMode == Mode.NIGHT
     var showSettings by remember { mutableStateOf(false) }
-    val showVideo = videoOn && pool.isNotEmpty() && (!night || settings.nightVideo)
+    val showVideo = videoOn && pool.isNotEmpty() && (!night || nightVideo)
     val cfg by ConfigStore.config.collectAsState()
     val haOn by HaClient.configuredFlow.collectAsState()
     val pages = remember(cfg, haOn) { pagesFor(cfg, haOn) }
@@ -227,7 +244,8 @@ private fun EchoApp(
         var last = -1f
         var lastAt = 0L
         while (true) {
-            val b = (brightnessWanted[0] * 100f).roundToInt() / 100f
+            val want = if (followLight) brightnessWanted[0] else brightnessLevel
+            val b = (want * 100f).roundToInt() / 100f
             val now = android.os.SystemClock.elapsedRealtime()
             val step = kotlin.math.abs(b - last)
             val due = last < 0f || now - lastAt >= 700L || step >= 0.04f
@@ -261,6 +279,7 @@ private fun EchoApp(
     LaunchedEffect(homeSignal.value) { if (homeSignal.value > 0) jump(0) }
     // Always enabled: as the home app, letting back finish the activity just relaunches it (looks like a restart).
     BackHandler(enabled = true) {
+        if (showSettings) { showSettings = false; return@BackHandler }
         if (showPages) { showPages = false; return@BackHandler }
         if (pager.currentPage == 0) return@BackHandler
         if (pager.currentPage == browserIdx && browserBack?.invoke() == true) return@BackHandler
@@ -292,7 +311,7 @@ private fun EchoApp(
             state = pager,
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
-            userScrollEnabled = swipeOn,
+            userScrollEnabled = swipeOn && !showSettings,
             flingBehavior = PagerDefaults.flingBehavior(
                 state = pager,
                 snapAnimationSpec = tween(200, easing = FastOutSlowInEasing),
@@ -344,44 +363,26 @@ private fun EchoApp(
         ) {
             PagePicker(pages, pager.currentPage, onPick = { jump(it) }, onClose = { showPages = false })
         }
-    }
-
-    if (showSettings) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showSettings = false },
-            title = {
-                androidx.compose.foundation.layout.Column {
-                    androidx.compose.material3.Text("Home screen")
-                    androidx.compose.material3.Text(
-                        "Setup: open http://${remember { localIp() }}:8929 on a phone or computer\nand enter the code ${remember(showSettings) { ConfigStore.pairCode() }}",
-                        style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A97A5),
-                    )
-                }
-            },
-            text = {
-                androidx.compose.foundation.layout.Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-                        androidx.compose.material3.Text("Aerial video background")
-                        androidx.compose.material3.Text(
-                            "Streams large videos. Turn off on a metered connection.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF8A97A5),
-                        )
-                    }
-                    androidx.compose.material3.Switch(
-                        checked = videoOn,
-                        onCheckedChange = { videoOn = it; settings.videoEnabled = it },
-                    )
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { showSettings = false }) {
-                    androidx.compose.material3.Text("Done")
-                }
-            },
-        )
+        // The Settings screen fills the window and is drawn above the page bar, so no tap can fall
+        // through to a page while it is open. Swipes are switched off in the pager below.
+        if (showSettings) {
+            HomeSettingsScreen(
+                videoOn = videoOn,
+                onVideoOn = { videoOn = it; settings.videoEnabled = it },
+                apple = appleVideos,
+                amazon = amazonVideos,
+                onApple = { appleVideos = it; settings.useApple = it },
+                onAmazon = { amazonVideos = it; settings.useAmazon = it },
+                nightVideo = nightVideo,
+                onNightVideo = { nightVideo = it; settings.nightVideo = it },
+                followLight = followLight,
+                onFollowLight = { followLight = it; settings.brightnessFollow = it },
+                level = brightnessLevel,
+                onLevel = { brightnessLevel = it; settings.brightnessLevel = it },
+                setup = "Setup: http://${remember { localIp() }}:8929  ·  code ${remember(showSettings) { ConfigStore.pairCode() }}",
+                onClose = { showSettings = false },
+            )
+        }
     }
 }
 
@@ -626,5 +627,98 @@ private fun VolumeSlider(modifier: Modifier) {
             modifier = Modifier.width(300.dp).padding(horizontal = 12.dp),
         )
         androidx.compose.material3.Text("${((if (muted) 0f else level) * 100).toInt()}", color = Color.White, modifier = Modifier.width(34.dp))
+    }
+}
+
+/**
+ * The Settings screen: opened by a long press on the clock. It holds the choices the family is
+ * likely to change (video, night video, brightness), so no adb or setup page is needed.
+ */
+@Composable
+private fun HomeSettingsScreen(
+    videoOn: Boolean,
+    onVideoOn: (Boolean) -> Unit,
+    apple: Boolean,
+    amazon: Boolean,
+    onApple: (Boolean) -> Unit,
+    onAmazon: (Boolean) -> Unit,
+    nightVideo: Boolean,
+    onNightVideo: (Boolean) -> Unit,
+    followLight: Boolean,
+    onFollowLight: (Boolean) -> Unit,
+    level: Float,
+    onLevel: (Float) -> Unit,
+    setup: String,
+    onClose: () -> Unit,
+) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0xFF101418)).padding(horizontal = 28.dp, vertical = 12.dp)
+            // Swallow taps, so they cannot reach a card of the page under this screen.
+            .pointerInput(Unit) { detectTapGestures { } },
+    ) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Settings", color = Color.White, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                Text(
+                    "Done", color = Color(0xFF8AB4F8), fontSize = 16.sp,
+                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .clickable(onClick = onClose).padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+            SettingRow(
+                "Aerial video background",
+                "Large videos; turn it off on a metered connection.",
+                videoOn, onVideoOn,
+            )
+            // One source must stay on, or there is no video at all.
+            SettingRow("Apple videos", null, apple, onApple, enabled = !(apple && !amazon))
+            SettingRow("Amazon videos", null, amazon, onAmazon, enabled = !(amazon && !apple))
+            SettingRow(
+                "Keep the video at night",
+                "Off: a black screen with a dim red clock at night.",
+                nightVideo, onNightVideo,
+            )
+            SettingRow(
+                "Follow the room light",
+                "Off: the screen keeps one brightness.",
+                followLight, onFollowLight,
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Brightness", color = Color.White, fontSize = 14.sp)
+                    Text(
+                        if (followLight) "Set by the room light now" else "${(level * 100).roundToInt()}%",
+                        color = Color(0xFF8A97A5), fontSize = 11.sp,
+                    )
+                }
+                Slider(
+                    value = level,
+                    onValueChange = onLevel,
+                    valueRange = 0.05f..1f,
+                    enabled = !followLight,
+                    modifier = Modifier.width(320.dp).padding(end = 8.dp),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(setup, color = Color(0xFF8A97A5), fontSize = 11.sp)
+        }
+    }
+}
+
+/** One line of the Settings screen: a title, an optional note and a switch. */
+@Composable
+private fun SettingRow(
+    title: String,
+    note: String?,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 14.sp)
+            if (note != null) Text(note, color = Color(0xFF8A97A5), fontSize = 11.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
