@@ -57,11 +57,16 @@ private class OkHttpDownloader : Downloader() {
             }
 
             override fun onResponse(call: OkHttpCall, response: OkHttpResponse) {
-                cancellable.setFinished()
                 try {
                     response.use { callback.onSuccess(toExtractor(it)) }
                 } catch (e: Exception) {
                     callback.onError(e)
+                } finally {
+                    // Mark the call finished only after the whole body is read. The extractor
+                    // starts reading its fields as soon as this marks the call done, and its
+                    // "next" response is a few hundred KB, so marking it on the headers alone
+                    // made the page look empty ("YouTube next response is missing").
+                    cancellable.setFinished()
                 }
             }
         })

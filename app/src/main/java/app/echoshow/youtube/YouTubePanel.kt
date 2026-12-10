@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -32,17 +34,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -69,15 +76,38 @@ fun YouTubePanel(active: Boolean) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf<YouTubeSearchResult?>(null) }
+    // True while the big search field is on screen. After a search it shrinks to a small bar, so
+    // the field is not in the screen any more and the keyboard cannot stay over the results.
+    var editing by remember { mutableStateOf(false) }
+    val field = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
-    // clearFocus() alone leaves the keyboard on screen on this old Android; hide it by hand too.
+    // clearFocus() alone leaves the keyboard on screen on this old Android. The focus change is
+    // applied after this call returns, so the hide is also posted to run a moment later, and the
+    // window inset controller asks again for the whole IME window to go.
     fun hideKeyboard() {
-        focusManager.clearFocus(force = true)
         val ime = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        ime?.hideSoftInputFromWindow(view.windowToken, 0)
+        fun hideNow() {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+            ime?.hideSoftInputFromWindow(view.windowToken, 0)
+            (context as? android.app.Activity)?.let { activity ->
+                WindowCompat.getInsetsController(activity.window, view).hide(WindowInsetsCompat.Type.ime())
+            }
+        }
+        hideNow()
+        view.postDelayed({ hideNow() }, 120)
+    }
+
+    // Opening the field again: give it the focus and bring the keyboard back.
+    LaunchedEffect(editing) {
+        if (editing) {
+            runCatching { field.requestFocus() }
+            keyboard?.show()
+        }
     }
 
     // One place runs the search. A new keystroke cancels the previous run, so a slow answer for an
@@ -92,11 +122,7 @@ fun YouTubePanel(active: Boolean) {
         loading = true
         delay(500) // wait for the typing to stop
         when (val outcome = searchYouTube(query.trim())) {
-            is SearchOutcome.Ok -> {
-                results = outcome.results
-                // The list is more useful than the keyboard once there is something to look at.
-                hideKeyboard()
-            }
+            is SearchOutcome.Ok -> results = outcome.results
             is SearchOutcome.Failed -> {
                 results = emptyList()
                 error = outcome.message
@@ -111,13 +137,43 @@ fun YouTubePanel(active: Boolean) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
-            OutlinedTextField(
+            if (!editing) {
+                // Small bar with the current search: tap it to type again.
+                Row(
+                    Modifier.fillMaxWidth().height(52.dp)
+                        .clip(RoundedCornerShape(12.dp)).background(CardColor)
+                        .clickable { editing = true }
+                        .padding(start = 16.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("\uD83D\uDD0D", fontSize = 15.sp)
+                    Text(
+                        if (query.isBlank()) "Search YouTube" else query,
+                        color = if (query.isBlank()) Muted else Color.White,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(start = 10.dp),
+                    )
+                    if (query.isNotBlank()) {
+                        Text(
+                            "\u2715", color = Muted, fontSize = 18.sp,
+                            modifier = Modifier.clickable { query = ""; editing = true }.padding(10.dp),
+                        )
+                    }
+                }
+            } else OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 label = { Text("Search YouTube") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions.Default.copy(imeAction = ImeAction.Search),
-                modifier = Modifier.fillMaxWidth(),
+                // The return key closes the field, which also puts the keyboard away.
+                keyboardActions = KeyboardActions(onSearch = {
+                    hideKeyboard()
+                    editing = false
+                }),
+                modifier = Modifier.fillMaxWidth().focusRequester(field),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
@@ -146,7 +202,11 @@ fun YouTubePanel(active: Boolean) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(results) { result ->
-                    YouTubeResultCard(result) { playing = result }
+                    YouTubeResultCard(result) {
+                        hideKeyboard()
+                        editing = false
+                        playing = result
+                    }
                 }
             }
 
