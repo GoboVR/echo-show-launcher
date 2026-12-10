@@ -299,7 +299,7 @@ data class YouTubeSearchResult(
 )
 
 private sealed interface SearchOutcome {
-    data class Ok(val results: List<YouTubeSearchResult>, val hasMore: Boolean = false) : SearchOutcome
+    data class Ok(val results: List<YouTubeSearchResult>, val hasMore: Boolean) : SearchOutcome
     data class Failed(val message: String) : SearchOutcome
 }
 
@@ -330,9 +330,24 @@ private class SearchSession {
     @Synchronized fun belongsTo(q: String) = q == query
 }
 
+/**
+ * Run one extractor call and turn a failure into text for the panel: a library error (a missing
+ * class, for one) must not take the launcher down. A cancelled call is not a failure.
+ */
+private fun outcomeOf(what: String, call: () -> SearchOutcome): SearchOutcome = try {
+    call()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: ExtractionException) {
+    SearchOutcome.Failed("YouTube could not read $what: ${e.message ?: "unknown reason"}")
+} catch (e: Throwable) {
+    android.util.Log.d("EchoYT", "$what: failed", e)
+    SearchOutcome.Failed("YouTube failed (${e.javaClass.simpleName}): ${e.message ?: "no message"}")
+}
+
 /** Search YouTube with PipePipeExtractor. Failures are reported, not turned into "no results". */
 private suspend fun searchYouTube(query: String, session: SearchSession): SearchOutcome = withContext(Dispatchers.IO) {
-    try {
+    outcomeOf("the results") {
         YouTubeBackend.ensureInit()
         // The extractor reads its "what content" filter from the link handler and throws
         // "we have a problem here" when there is none. The item must be the factory's own object,
@@ -352,14 +367,6 @@ private suspend fun searchYouTube(query: String, session: SearchSession): Search
         android.util.Log.d("EchoYT", "got ${page.items.size} items for '$query', more=${page.hasNextPage()}")
         session.start(query, extractor, page)
         SearchOutcome.Ok(page.items.mapStreamItems(), page.hasNextPage())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: ExtractionException) {
-        SearchOutcome.Failed("YouTube could not read the results: ${e.message ?: "unknown reason"}")
-    } catch (e: Throwable) {
-        // A library error (a missing class, for one) must show as text, not take the launcher down.
-        android.util.Log.d("EchoYT", "search failed for '$query'", e)
-        SearchOutcome.Failed("YouTube failed (${e.javaClass.simpleName}): ${e.message ?: "no message"}")
     }
 }
 
@@ -367,18 +374,15 @@ private suspend fun searchYouTube(query: String, session: SearchSession): Search
 private suspend fun loadMoreYouTube(session: SearchSession): SearchOutcome? = withContext(Dispatchers.IO) {
     val (extractor, page) = session.take() ?: return@withContext null
     try {
-        val next = extractor.getPage(page)
-        android.util.Log.d("EchoYT", "next page: ${next.items.size} more items, more=${next.hasNextPage()}")
-        session.setNext(next.nextPage)
-        SearchOutcome.Ok(next.items.mapStreamItems(), next.hasNextPage())
+        outcomeOf("the next page") {
+            val next = extractor.getPage(page)
+            android.util.Log.d("EchoYT", "next page: ${next.items.size} more items, more=${next.hasNextPage()}")
+            session.setNext(next.nextPage)
+            SearchOutcome.Ok(next.items.mapStreamItems(), next.hasNextPage())
+        }
     } catch (e: CancellationException) {
-        session.setNext(page) // the next search may still want it, now that take() had it
+        session.setNext(page) // the load was cancelled, so hand the page back for the next try
         throw e
-    } catch (e: ExtractionException) {
-        SearchOutcome.Failed("YouTube could not read the next page: ${e.message ?: "unknown reason"}")
-    } catch (e: Throwable) {
-        android.util.Log.d("EchoYT", "next page failed", e)
-        SearchOutcome.Failed("YouTube failed (${e.javaClass.simpleName}): ${e.message ?: "no message"}")
     }
 }
 
