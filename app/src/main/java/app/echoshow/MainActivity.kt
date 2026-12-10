@@ -11,14 +11,20 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,7 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -182,12 +190,22 @@ private fun EchoApp(
     val appsIdx = pages.indexOf(Page.APPS)
     val pager = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
+    var showPages by remember { mutableStateOf(false) }
 
     LaunchedEffect(ambient.brightness) { activity.setBrightness(ambient.brightness) }
-    LaunchedEffect(homeSignal.value) { if (homeSignal.value > 0) pager.animateScrollToPage(0) }
+    LaunchedEffect(homeSignal.value) { if (homeSignal.value > 0) { showPages = false; pager.animateScrollToPage(0) } }
     var browserBack by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    // Jump straight to a page: one step slides, a far page jumps so it does not fly through the whole row.
+    val jump: (Int) -> Unit = { target ->
+        scope.launch {
+            if (kotlin.math.abs(target - pager.currentPage) <= 1) pager.animateScrollToPage(target)
+            else pager.scrollToPage(target)
+        }
+        showPages = false
+    }
     // Always enabled: as the home app, letting back finish the activity just relaunches it (looks like a restart).
     BackHandler(enabled = true) {
+        if (showPages) { showPages = false; return@BackHandler }
         if (pager.currentPage == 0) return@BackHandler
         if (pager.currentPage == browserIdx && browserBack?.invoke() == true) return@BackHandler
         scope.launch { pager.animateScrollToPage(if (pager.currentPage == browserIdx && appsIdx >= 0) appsIdx else 0) }
@@ -240,16 +258,39 @@ private fun EchoApp(
         if (micMuted) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(8.dp).background(Color(0xFFE53935)))
         }
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) {
+        // Page bar: tap a dot to jump to that page, or tap "Pages" for the whole list by name.
+        Row(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                .background(Color(0x59000000))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             repeat(pages.size) { i ->
                 Box(
-                    Modifier
-                        .padding(horizontal = 4.dp)
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = if (i == pager.currentPage) 0.8f else 0.25f)),
-                )
+                    Modifier.width(26.dp).height(26.dp)
+                        .clickable(enabled = i != pager.currentPage) { jump(i) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.size(if (i == pager.currentPage) 8.dp else 6.dp).clip(CircleShape)
+                            .background(Color.White.copy(alpha = if (i == pager.currentPage) 0.85f else 0.3f)),
+                    )
+                }
             }
+            Box(
+                Modifier.padding(start = 4.dp).height(26.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(13.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable { showPages = true }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.material3.Text("Pages", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+            }
+        }
+        if (showPages) {
+            PagePicker(pages, pager.currentPage, onPick = { jump(it) }, onClose = { showPages = false })
         }
     }
 
@@ -289,6 +330,53 @@ private fun EchoApp(
                 }
             },
         )
+    }
+}
+
+/** "Go to page" overlay: every enabled page by name, so a far page needs one tap instead of many swipes. */
+@Composable
+private fun PagePicker(pages: List<Page>, current: Int, onPick: (Int) -> Unit, onClose: () -> Unit) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0xE6000000)).pointerInput(Unit) { detectTapGestures { onClose() } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.fillMaxWidth(0.88f).fillMaxHeight(0.9f)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+                .background(Color(0xF21A2027))
+                // Taps on the card itself must not close it.
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(14.dp),
+        ) {
+            androidx.compose.material3.Text(
+                "Go to page", color = Color.White, style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
+            )
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(140.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(6.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(pages.size) { i ->
+                    val selected = i == current
+                    Box(
+                        Modifier.height(56.dp).fillMaxWidth()
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                            .background(if (selected) Color(0xFF2F6FA8) else Color(0xFF262F39))
+                            .clickable { onPick(i) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        androidx.compose.material3.Text(
+                            pages[i].label.substringBefore(" ("),
+                            color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center,
+                            maxLines = 2, modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
