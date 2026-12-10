@@ -6,6 +6,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,6 +91,7 @@ fun YouTubePanel(active: Boolean) {
     // the field is not in the screen any more and the keyboard cannot stay over the results.
     var editing by remember { mutableStateOf(false) }
     val field = remember { FocusRequester() }
+    val panelFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
     val context = LocalContext.current
@@ -102,6 +104,10 @@ fun YouTubePanel(active: Boolean) {
         val ime = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         fun hideNow() {
             focusManager.clearFocus(force = true)
+            // Focus must land on this panel and not stay free. A free focus lets the Enter of the
+            // IME's search key fall on a clickable card of a page that is built ahead of time;
+            // the Apps grid sits next to this page, and such a card opens an app.
+            runCatching { panelFocus.requestFocus() }
             keyboard?.hide()
             ime?.hideSoftInputFromWindow(view.windowToken, 0)
             (context as? android.app.Activity)?.let { activity ->
@@ -179,7 +185,7 @@ fun YouTubePanel(active: Boolean) {
             }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().focusRequester(panelFocus).focusable()) {
     Column(
         modifier = Modifier.fillMaxSize().background(Background),
         verticalArrangement = Arrangement.spacedBy(8.dp)

@@ -5,6 +5,7 @@ import android.text.format.DateFormat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -162,6 +163,9 @@ fun AppsPanel(refreshKey: Int) {
                 Column(
                     Modifier
                         .padding(6.dp)
+                        // This page is built while a page beside it is on screen. A card that can
+                        // take focus can be clicked by a stray Enter key from the page on screen.
+                        .focusProperties { canFocus = false }
                         .clickable {
                             ctx.packageManager.getLaunchIntentForPackage(app.pkg)?.let {
                                 it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
