@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,9 +55,14 @@ import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.InfoItem
+import org.schabi.newpipe.extractor.ListExtractor.InfoItemsPage
+import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
+import org.schabi.newpipe.extractor.search.SearchExtractor
 import org.schabi.newpipe.extractor.search.filter.FilterItem
 import org.schabi.newpipe.extractor.services.youtube.search.filter.YoutubeFilters
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
@@ -66,8 +73,7 @@ private val Muted = Color(0xFF8A97A5)
 private val ErrorColor = Color(0xFFFF6B6B)
 
 /**
- * YouTube panel: type a query and see the matching videos.
- * Search only (stage 1). Playing a video is the next stage.
+ * YouTube panel: type a query, scroll through the matching videos and tap one to play it.
  */
 @Composable
 fun YouTubePanel(active: Boolean) {
@@ -76,6 +82,10 @@ fun YouTubePanel(active: Boolean) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf<YouTubeSearchResult?>(null) }
+    var hasMore by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
+    val session = remember { SearchSession() }
+    val listState = rememberLazyListState()
     // True while the big search field is on screen. After a search it shrinks to a small bar, so
     // the field is not in the screen any more and the keyboard cannot stay over the results.
     var editing by remember { mutableStateOf(false) }
@@ -114,6 +124,8 @@ fun YouTubePanel(active: Boolean) {
     // old query never overwrites the results of the current one.
     LaunchedEffect(query) {
         error = null
+        hasMore = false
+        session.reset()
         if (query.isBlank()) {
             results = emptyList()
             loading = false
@@ -121,14 +133,50 @@ fun YouTubePanel(active: Boolean) {
         }
         loading = true
         delay(500) // wait for the typing to stop
-        when (val outcome = searchYouTube(query.trim())) {
-            is SearchOutcome.Ok -> results = outcome.results
+        when (val outcome = searchYouTube(query.trim(), session)) {
+            is SearchOutcome.Ok -> {
+                results = outcome.results
+                hasMore = outcome.hasMore && outcome.results.isNotEmpty()
+            }
             is SearchOutcome.Failed -> {
                 results = emptyList()
                 error = outcome.message
             }
         }
         loading = false
+    }
+
+    // A search answer holds about 20 videos. When the last cards come into view, ask the same
+    // extractor for the next page and add it. snapshotFlow emits only when the visible card
+    // changes, so the cards added by a load do not start another load by themselves.
+    LaunchedEffect(listState, hasMore) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { last ->
+                if (!hasMore || loading || loadingMore || results.isEmpty()) return@collect
+                if (last < results.size - 2) return@collect
+                loadingMore = true
+                try {
+                    val forQuery = query.trim()
+                    val outcome = loadMoreYouTube(session)
+                    if (outcome != null && session.belongsTo(forQuery)) {
+                        when (outcome) {
+                            is SearchOutcome.Ok -> {
+                                results = results + outcome.results
+                                // An empty page with a "next" link would make this loop for ever.
+                                hasMore = outcome.hasMore && outcome.results.isNotEmpty()
+                            }
+                            is SearchOutcome.Failed -> {
+                                error = outcome.message
+                                hasMore = false
+                            }
+                        }
+                    }
+                } finally {
+                    // Also runs when a new search cancels this load, so the footer cannot keep a
+                    // spinner that blocks every later load.
+                    loadingMore = false
+                }
+            }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -198,6 +246,7 @@ fun YouTubePanel(active: Boolean) {
             }
 
             results.isNotEmpty() -> LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -206,6 +255,15 @@ fun YouTubePanel(active: Boolean) {
                         hideKeyboard()
                         editing = false
                         playing = result
+                    }
+                }
+                if (hasMore) item {
+                    Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
+                        if (loadingMore) CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                        ) else Text("Scroll for more", color = Muted, fontSize = 13.sp)
                     }
                 }
             }
@@ -241,12 +299,39 @@ data class YouTubeSearchResult(
 )
 
 private sealed interface SearchOutcome {
-    data class Ok(val results: List<YouTubeSearchResult>) : SearchOutcome
+    data class Ok(val results: List<YouTubeSearchResult>, val hasMore: Boolean = false) : SearchOutcome
     data class Failed(val message: String) : SearchOutcome
 }
 
+/**
+ * The extractor between pages. A "next page" request must go to the same extractor that answered
+ * the first page, and its answer must not be mixed into the list of a newer search.
+ */
+private class SearchSession {
+    private var extractor: SearchExtractor? = null
+    private var next: Page? = null
+    private var query = ""
+
+    @Synchronized fun reset() { extractor = null; next = null; query = "" }
+
+    @Synchronized fun start(q: String, e: SearchExtractor, first: InfoItemsPage<InfoItem>) {
+        query = q; extractor = e; next = first.nextPage
+    }
+
+    @Synchronized fun take(): Pair<SearchExtractor, Page>? {
+        val e = extractor ?: return null
+        val p = next ?: return null
+        next = null
+        return e to p
+    }
+
+    @Synchronized fun setNext(p: Page?) { next = p }
+
+    @Synchronized fun belongsTo(q: String) = q == query
+}
+
 /** Search YouTube with PipePipeExtractor. Failures are reported, not turned into "no results". */
-private suspend fun searchYouTube(query: String): SearchOutcome = withContext(Dispatchers.IO) {
+private suspend fun searchYouTube(query: String, session: SearchSession): SearchOutcome = withContext(Dispatchers.IO) {
     try {
         YouTubeBackend.ensureInit()
         // The extractor reads its "what content" filter from the link handler and throws
@@ -264,21 +349,9 @@ private suspend fun searchYouTube(query: String): SearchOutcome = withContext(Di
         val extractor = ServiceList.YouTube.getSearchExtractor(handler)
         extractor.fetchPage()
         val page = extractor.getInitialPage()
-        android.util.Log.d("EchoYT", "got ${page.items.size} items for '$query'")
-        val found = page.items
-            .filterIsInstance<StreamInfoItem>()
-            .map { item ->
-                YouTubeSearchResult(
-                    videoId = videoIdOf(item.url),
-                    title = item.name ?: "Untitled",
-                    channel = item.uploaderName.orEmpty(),
-                    thumbnailUrl = item.thumbnailUrl.orEmpty(),
-                    // The extractor writes -1 when the video hides its length or view count.
-                    duration = item.duration.takeIf { it > 0 }?.let(::formatDuration),
-                    viewCount = item.viewCount.takeIf { it > 0 }?.let(::formatViewCount),
-                )
-            }
-        SearchOutcome.Ok(found)
+        android.util.Log.d("EchoYT", "got ${page.items.size} items for '$query', more=${page.hasNextPage()}")
+        session.start(query, extractor, page)
+        SearchOutcome.Ok(page.items.mapStreamItems(), page.hasNextPage())
     } catch (e: CancellationException) {
         throw e
     } catch (e: ExtractionException) {
@@ -289,6 +362,39 @@ private suspend fun searchYouTube(query: String): SearchOutcome = withContext(Di
         SearchOutcome.Failed("YouTube failed (${e.javaClass.simpleName}): ${e.message ?: "no message"}")
     }
 }
+
+/** The next page of the current search. Null when the result already holds every page. */
+private suspend fun loadMoreYouTube(session: SearchSession): SearchOutcome? = withContext(Dispatchers.IO) {
+    val (extractor, page) = session.take() ?: return@withContext null
+    try {
+        val next = extractor.getPage(page)
+        android.util.Log.d("EchoYT", "next page: ${next.items.size} more items, more=${next.hasNextPage()}")
+        session.setNext(next.nextPage)
+        SearchOutcome.Ok(next.items.mapStreamItems(), next.hasNextPage())
+    } catch (e: CancellationException) {
+        session.setNext(page) // the next search may still want it, now that take() had it
+        throw e
+    } catch (e: ExtractionException) {
+        SearchOutcome.Failed("YouTube could not read the next page: ${e.message ?: "unknown reason"}")
+    } catch (e: Throwable) {
+        android.util.Log.d("EchoYT", "next page failed", e)
+        SearchOutcome.Failed("YouTube failed (${e.javaClass.simpleName}): ${e.message ?: "no message"}")
+    }
+}
+
+/** Only videos: live streams and shorts have no length or view count worth showing. */
+private fun List<InfoItem>.mapStreamItems(): List<YouTubeSearchResult> =
+    filterIsInstance<StreamInfoItem>().map { item ->
+        YouTubeSearchResult(
+            videoId = videoIdOf(item.url),
+            title = item.name ?: "Untitled",
+            channel = item.uploaderName.orEmpty(),
+            thumbnailUrl = item.thumbnailUrl.orEmpty(),
+            // The extractor writes -1 when the video hides its length or view count.
+            duration = item.duration.takeIf { it > 0 }?.let(::formatDuration),
+            viewCount = item.viewCount.takeIf { it > 0 }?.let(::formatViewCount),
+        )
+    }
 
 /** The video id from a watch, shorts or mobile link. */
 private fun videoIdOf(url: String): String = when {
