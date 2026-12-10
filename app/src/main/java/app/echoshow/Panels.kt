@@ -51,15 +51,15 @@ import kotlinx.coroutines.withContext
 
 /** Page 0: just the clock (long-press opens the home settings); the aerial video is a persistent layer under the pager (see MainActivity). */
 @Composable
-fun HomePanel(ambient: Ambient, onLongPress: () -> Unit = {}) {
+fun HomePanel(color: Color, onLongPress: () -> Unit = {}) {
     Box(
         Modifier.fillMaxSize().pointerInput(Unit) {
             detectTapGestures(onLongPress = { onLongPress() })
         },
     ) {
-        ClockFace(ambient.clockColor, Modifier.align(Alignment.Center))
-        SystemButtons(ambient.clockColor, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp))
-        TimerChips(Modifier.align(Alignment.BottomCenter).padding(bottom = 30.dp), ambient.clockColor)
+        ClockFace(color, Modifier.align(Alignment.Center))
+        SystemButtons(color, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp))
+        TimerChips(Modifier.align(Alignment.BottomCenter).padding(bottom = 30.dp), color)
         NowPlayingCard(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 16.dp))
     }
 }

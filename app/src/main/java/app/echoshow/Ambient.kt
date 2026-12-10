@@ -77,10 +77,20 @@ class AmbientLight(private val ctx: Context) {
         val tracker = Tracker()
         val sm = ctx.getSystemService(SensorManager::class.java)
         val sensor = sm?.getDefaultSensor(Sensor.TYPE_LIGHT)
+        // The light sensor reports several times a second and the smoothed value nearly always moves a
+        // little. Emitting every one of those made the screen rebuild and relayout the clock constantly.
+        // Send only what the user can see: a new mode or colour, or a real step in brightness.
+        var last: Ambient? = null
+        fun push(a: Ambient) {
+            val l = last
+            if (l != null && l.mode == a.mode && l.clockColor == a.clockColor && kotlin.math.abs(l.brightness - a.brightness) < 0.03f) return
+            last = a
+            trySend(a)
+        }
         if (sm == null || sensor == null) {
             launch {
                 while (isActive) {
-                    trySend(tracker.update(fallbackLux()))
+                    push(tracker.update(fallbackLux()))
                     delay(60_000)
                 }
             }
@@ -88,7 +98,7 @@ class AmbientLight(private val ctx: Context) {
         } else {
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(e: SensorEvent) {
-                    trySend(tracker.update(e.values[0]))
+                    push(tracker.update(e.values[0]))
                 }
 
                 override fun onAccuracyChanged(s: Sensor?, accuracy: Int) = Unit

@@ -35,8 +35,10 @@ import kotlinx.coroutines.delay
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoBackground(clips: List<Clip>, play: Boolean, enabled: Boolean = true, modifier: Modifier = Modifier) {
+fun VideoBackground(clips: List<Clip>, play: () -> Boolean, enabled: Boolean = true, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
+    // The caller passes a lambda so that the page state is read here, inside this small composable.
+    val playing by remember(play) { androidx.compose.runtime.derivedStateOf { play() } }
     val player = remember {
         val load = DefaultLoadControl.Builder()
             .setBufferDurationsMs(10_000, 25_000, 1_500, 3_000)
@@ -73,8 +75,8 @@ fun VideoBackground(clips: List<Clip>, play: Boolean, enabled: Boolean = true, m
             player.release()
         }
     }
-    LaunchedEffect(play, enabled) {
-        while (enabled && play) {
+    LaunchedEffect(playing, enabled) {
+        while (enabled && playing) {
             delay(2_000)
             val waited = android.os.SystemClock.elapsedRealtime() - clipStartedAt
             if (!gotFrame && player.playWhenReady && player.mediaItemCount > 1 && clipStartedAt > 0 && waited > 8_000) {
@@ -117,7 +119,7 @@ fun VideoBackground(clips: List<Clip>, play: Boolean, enabled: Boolean = true, m
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(play, resumed, enabled) { player.playWhenReady = enabled && play && resumed }
+    LaunchedEffect(playing, resumed, enabled) { player.playWhenReady = enabled && playing && resumed }
 
     AndroidView(
         modifier = modifier,

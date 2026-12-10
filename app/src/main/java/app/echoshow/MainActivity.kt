@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +72,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import app.echoshow.youtube.YouTubePanel
 
 /**
@@ -204,12 +207,24 @@ private fun EchoApp(
     val browserIdx = pages.indexOf(Page.BROWSER)
     val appsIdx = pages.indexOf(Page.APPS)
     val pager = rememberPagerState(pageCount = { pages.size })
+    // Read the pager through derived values. A swipe changes currentPage on many frames; a plain read
+    // in this scope would rebuild the whole screen, pages included, while the finger is still moving.
+    val swipeOn by remember(browserIdx) { derivedStateOf { pager.currentPage != browserIdx } }
+    // A lambda, not a value: reading the pager here would rebuild this whole screen every time a swipe
+    // starts or ends. VideoBackground reads it in its own small composition instead.
+    val videoPlaying = remember(pager) { { pager.settledPage == 0 } }
     val scope = rememberCoroutineScope()
     var showPages by remember { mutableStateOf(false) }
     // Darkness over the page for a moment when a far page is switched to (see jump).
     val flash = remember { Animatable(0f) }
 
-    LaunchedEffect(ambient.brightness) { activity.setBrightness(ambient.brightness) }
+    // The light sensor changes all the time, and every change to the window attributes forces a
+    // re-layout of the window (a stutter in the middle of a swipe). Only move in visible steps.
+    val lastBrightness = remember { floatArrayOf(-1f) }
+    LaunchedEffect(ambient.brightness) {
+        val b = (ambient.brightness * 20f).roundToInt() / 20f
+        if (b != lastBrightness[0]) { lastBrightness[0] = b; activity.setBrightness(b) }
+    }
     var browserBack by remember { mutableStateOf<(() -> Boolean)?>(null) }
     /**
      * Go to a page. A neighbour slides in. A far page is switched to at once, covered by a short
@@ -250,15 +265,28 @@ private fun EchoApp(
         // One long-lived video layer under the pager: it is never destroyed when swiping away, so coming
         // back does not need a new decoder (that produced a frozen frame). Other pages are opaque and cover it.
         if (pool.isNotEmpty()) {
-            VideoBackground(pool, play = pager.settledPage == 0 && !pager.isScrollInProgress, enabled = showVideo, modifier = Modifier.fillMaxSize())
+            VideoBackground(pool, play = videoPlaying, enabled = showVideo, modifier = Modifier.fillMaxSize())
         }
         if (showVideo) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (night) 0.55f else 0.25f)))
         }
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 0, userScrollEnabled = pager.currentPage != browserIdx) { page ->
+        // beyondViewportPageCount = 1: the page next to the one on screen is built ahead of time. With 0 it
+        // was built at the moment the finger started the swipe, which is what made swiping lag.
+        // A short snap after the finger lifts: the settle animation is the part that still draws two
+        // full pages at once, so it should be over quickly.
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxSize(),
+            beyondViewportPageCount = 1,
+            userScrollEnabled = swipeOn,
+            flingBehavior = PagerDefaults.flingBehavior(
+                state = pager,
+                snapAnimationSpec = tween(200, easing = FastOutSlowInEasing),
+            ),
+        ) { page ->
             val active = pager.settledPage == page
             when (pages.getOrNull(page)) {
-                Page.HOME, null -> HomePanel(ambient, onLongPress = { showSettings = true })
+                Page.HOME, null -> HomePanel(ambient.clockColor, onLongPress = { showSettings = true })
                 Page.TIMERS -> TimersPanel()
                 Page.CALC -> CalcPanel()
                 Page.SCORES -> SportsPanel(active = active)
@@ -281,9 +309,8 @@ private fun EchoApp(
         ListeningBar(Modifier.align(Alignment.TopCenter))
         VolumeSlider(Modifier.align(Alignment.TopCenter).padding(top = 18.dp))
         // The big clock is on the home page only; other pages get a small time in the bottom-left corner.
-        if (pages.getOrNull(pager.settledPage).let { it != null && it != Page.HOME }) {
-            TopClock(Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp, start = 16.dp))
-        }
+        // TopClock follows the pager itself, so a page change does not rebuild the screen.
+        TopClock(pager, Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp, start = 16.dp))
         if (micMuted) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(8.dp).background(Color(0xFFE53935)))
         }
@@ -450,10 +477,12 @@ private fun PagePicker(pages: List<Page>, current: Int, onPick: (Int) -> Unit, o
     }
 }
 
-/** Small time, refreshed every 15 seconds. */
+/** Small time, refreshed every 15 seconds. Hidden on the clock page. */
 @Composable
-private fun TopClock(modifier: Modifier) {
+private fun TopClock(pager: androidx.compose.foundation.pager.PagerState, modifier: Modifier) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val onHome by remember(pager) { derivedStateOf { pager.settledPage == 0 } }
+    if (onHome) return
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(15_000L) }
