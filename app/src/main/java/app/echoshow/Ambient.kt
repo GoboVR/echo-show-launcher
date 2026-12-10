@@ -81,10 +81,20 @@ class AmbientLight(private val ctx: Context) {
         // little. Emitting every one of those made the screen rebuild and relayout the clock constantly.
         // Send only what the user can see: a new mode or colour, or a real step in brightness.
         var last: Ambient? = null
+        var lastAt = 0L
         fun push(a: Ambient) {
             val l = last
-            if (l != null && l.mode == a.mode && l.clockColor == a.clockColor && kotlin.math.abs(l.brightness - a.brightness) < 0.03f) return
+            if (l == null) {
+                last = a; lastAt = android.os.SystemClock.elapsedRealtime(); trySend(a); return
+            }
+            val step = kotlin.math.abs(l.brightness - a.brightness)
+            // A new mode or clock colour goes out at once, a big jump with it; small drifts of the
+            // brightness go out at most every 400 ms, so the screen is not rebuilt over and over.
+            val now = android.os.SystemClock.elapsedRealtime()
+            val wanted = l.mode != a.mode || l.clockColor != a.clockColor || (step >= 0.008f && (step >= 0.04f || now - lastAt >= 400L))
+            if (!wanted) return
             last = a
+            lastAt = now
             trySend(a)
         }
         if (sm == null || sensor == null) {

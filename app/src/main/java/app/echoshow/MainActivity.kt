@@ -219,11 +219,25 @@ private fun EchoApp(
     val flash = remember { Animatable(0f) }
 
     // The light sensor changes all the time, and every change to the window attributes forces a
-    // re-layout of the window (a stutter in the middle of a swipe). Only move in visible steps.
-    val lastBrightness = remember { floatArrayOf(-1f) }
-    LaunchedEffect(ambient.brightness) {
-        val b = (ambient.brightness * 20f).roundToInt() / 20f
-        if (b != lastBrightness[0]) { lastBrightness[0] = b; activity.setBrightness(b) }
+    // re-layout of the window (a stutter in the middle of a swipe). So: follow the light in 1% steps,
+    // write at most every 700 ms unless the light jumps by 4% or more, and never write during a swipe.
+    val brightnessWanted = remember { floatArrayOf(ambient.brightness) }
+    LaunchedEffect(ambient.brightness) { brightnessWanted[0] = ambient.brightness }
+    LaunchedEffect(Unit) {
+        var last = -1f
+        var lastAt = 0L
+        while (true) {
+            val b = (brightnessWanted[0] * 100f).roundToInt() / 100f
+            val now = android.os.SystemClock.elapsedRealtime()
+            val step = kotlin.math.abs(b - last)
+            val due = last < 0f || now - lastAt >= 700L || step >= 0.04f
+            if (step >= 0.005f && due && !pager.isScrollInProgress) {
+                last = b
+                lastAt = now
+                activity.setBrightness(b.coerceIn(0.05f, 1f))
+            }
+            kotlinx.coroutines.delay(250L)
+        }
     }
     var browserBack by remember { mutableStateOf<(() -> Boolean)?>(null) }
     /**
