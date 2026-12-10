@@ -364,8 +364,14 @@ private fun EchoApp(
             PagePicker(pages, pager.currentPage, onPick = { jump(it) }, onClose = { showPages = false })
         }
         // The Settings screen fills the window and is drawn above the page bar, so no tap can fall
-        // through to a page while it is open. Swipes are switched off in the pager below.
-        if (showSettings) {
+        // through to a page while it is open. Swipes are switched off in the pager below. It grows
+        // in and fades out with the same timing as the Pages card, so the change is soft.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showSettings,
+            enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.94f, animationSpec = tween(200)),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.97f, animationSpec = tween(140)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
             HomeSettingsScreen(
                 videoOn = videoOn,
                 onVideoOn = { videoOn = it; settings.videoEnabled = it },
