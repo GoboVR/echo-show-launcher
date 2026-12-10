@@ -1,6 +1,8 @@
 package app.echoshow.youtube
 
+import android.content.Context
 import android.graphics.BitmapFactory
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,8 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +68,17 @@ fun YouTubePanel(active: Boolean) {
     var results by remember { mutableStateOf<List<YouTubeSearchResult>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var playing by remember { mutableStateOf<YouTubeSearchResult?>(null) }
+    val focusManager = LocalFocusManager.current
+    val view = LocalView.current
+    val context = LocalContext.current
+
+    // clearFocus() alone leaves the keyboard on screen on this old Android; hide it by hand too.
+    fun hideKeyboard() {
+        focusManager.clearFocus(force = true)
+        val ime = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        ime?.hideSoftInputFromWindow(view.windowToken, 0)
+    }
 
     // One place runs the search. A new keystroke cancels the previous run, so a slow answer for an
     // old query never overwrites the results of the current one.
@@ -76,7 +92,11 @@ fun YouTubePanel(active: Boolean) {
         loading = true
         delay(500) // wait for the typing to stop
         when (val outcome = searchYouTube(query.trim())) {
-            is SearchOutcome.Ok -> results = outcome.results
+            is SearchOutcome.Ok -> {
+                results = outcome.results
+                // The list is more useful than the keyboard once there is something to look at.
+                hideKeyboard()
+            }
             is SearchOutcome.Failed -> {
                 results = emptyList()
                 error = outcome.message
@@ -85,6 +105,7 @@ fun YouTubePanel(active: Boolean) {
         loading = false
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier.fillMaxSize().background(Background),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -125,9 +146,7 @@ fun YouTubePanel(active: Boolean) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(results) { result ->
-                    YouTubeResultCard(result) {
-                        // Stage 2: open the player.
-                    }
+                    YouTubeResultCard(result) { playing = result }
                 }
             }
 
@@ -145,6 +164,9 @@ fun YouTubePanel(active: Boolean) {
                 Text("No results", color = Muted, fontSize = 16.sp)
             }
         }
+    }
+
+        playing?.let { video -> YouTubePlayerScreen(video) { playing = null } }
     }
 }
 
