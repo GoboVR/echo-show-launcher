@@ -1,46 +1,62 @@
 package app.echoshow
 
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.os.SystemClock
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimeInput
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 
 private val DIM = Color(0xFF8A97A5)
 private val CARD = Color(0xFF1B2128)
+private val FIELD = Color(0xFF20272F)
 
 fun fmtRemaining(ms: Long): String {
     val s = (ms / 1000 + if (ms % 1000 > 0) 1 else 0).coerceAtLeast(0)
@@ -83,7 +99,6 @@ fun TimerChips(modifier: Modifier = Modifier, color: Color = Color.White) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimersPanel() {
     val ctx = LocalContext.current
@@ -93,23 +108,27 @@ fun TimersPanel() {
     var customDialog by remember { mutableStateOf(false) }
     var alarmDialog by remember { mutableStateOf(false) }
     val is24 = remember { DateFormat.is24HourFormat(ctx) }
+    val sounds = remember { AlarmSounds.list(ctx) }
 
-    Row(Modifier.fillMaxSize().background(Color(0xFF101418)).padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 28.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxSize().background(Color(0xFF101418)).padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Timers", color = Color.White, fontSize = 26.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Two short rows: six chips in one row do not fit the column and the last one was cut off.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(1 to "1 min", 5 to "5 min", 10 to "10 min").forEach { (m, l) ->
-                    OutlinedButton(onClick = { Timekeeper.addTimer(m * 60, "") }) { Text(l) }
+                    QuickChip(l, Modifier.weight(1f)) { Timekeeper.addTimer(m * 60, "") }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(15 to "15 min", 30 to "30 min").forEach { (m, l) ->
-                    OutlinedButton(onClick = { Timekeeper.addTimer(m * 60, "") }) { Text(l) }
+                    QuickChip(l, Modifier.weight(1f)) { Timekeeper.addTimer(m * 60, "") }
                 }
-                Button(onClick = { customDialog = true }) { Text("Custom") }
+                QuickChip("Custom", Modifier.weight(1f), bold = true) { customDialog = true }
             }
-            if (timers.isEmpty()) Text("No timers running", color = DIM)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Above the timer list: the small time at the bottom-left of every page is drawn over the page.
+            StopwatchCard()
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (timers.isEmpty()) item { Text("No timers running", color = DIM) }
                 items(timers.sortedBy { it.endAt }, key = { it.id }) { t ->
                     Row(Modifier.fillMaxWidth().background(CARD, RoundedCornerShape(12.dp)).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -127,13 +146,15 @@ fun TimersPanel() {
                 Button(onClick = { alarmDialog = true }) { Text("+ Add") }
             }
             if (alarms.isEmpty()) Text("No alarms", color = DIM)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(alarms.sortedBy { it.hour * 60 + it.minute }, key = { it.id }) { a ->
                     Row(Modifier.fillMaxWidth().background(CARD, RoundedCornerShape(12.dp)).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             val t = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, a.hour); set(java.util.Calendar.MINUTE, a.minute) }.timeInMillis
                             Text(DateFormat.format(if (is24) "HH:mm" else "h:mm a", t).toString(), color = if (a.enabled) Color.White else DIM, fontSize = 30.sp)
-                            Text(daysText(a.days) + if (a.label.isNotBlank()) " · ${a.label}" else "", color = DIM, fontSize = 14.sp)
+                            val soundName = sounds.firstOrNull { it.uri == a.sound }?.name
+                            val sub = listOfNotNull(daysText(a.days), a.label.takeIf { it.isNotBlank() }, soundName).joinToString(" · ")
+                            Text(sub, color = DIM, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Switch(checked = a.enabled, onCheckedChange = { Timekeeper.setAlarmEnabled(a.id, it) })
                         TextButton(onClick = { Timekeeper.deleteAlarm(a.id) }) { Text("✕") }
@@ -162,26 +183,176 @@ fun TimersPanel() {
         )
     }
     if (alarmDialog) {
-        val state = rememberTimePickerState(7, 0, is24)
-        var label by remember { mutableStateOf("") }
-        var days by remember { mutableStateOf(0) }
-        AlertDialog(
-            onDismissRequest = { alarmDialog = false },
-            title = { Text("New alarm") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TimeInput(state)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("M", "T", "W", "T", "F", "S", "S").forEachIndexed { i, l ->
-                            FilterChip(selected = days and (1 shl i) != 0, onClick = { days = days xor (1 shl i) }, label = { Text(l) })
+        AlarmEditor(
+            sounds = sounds,
+            is24 = is24,
+            onDismiss = { alarmDialog = false },
+            onSave = { h, m, d, label, sound -> Timekeeper.addAlarm(h, m, d, label, sound); alarmDialog = false },
+        )
+    }
+}
+
+/**
+ * The alarm card. It is its own dialog, not an AlertDialog: the time input, the day chips, the sound list and
+ * the label do not fit the 480 dp tall screen inside an AlertDialog, which cut the bottom off and squashed the rest.
+ * Here everything is laid out to fit: [-] 07 [+] : [-] 00 [+], one row of days, one row of sounds, a label, buttons.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AlarmEditor(sounds: List<AlarmSound>, is24: Boolean, onDismiss: () -> Unit, onSave: (Int, Int, Int, String, String?) -> Unit) {
+    val ctx = LocalContext.current
+    var hour by remember { mutableIntStateOf(7) }
+    var minute by remember { mutableIntStateOf(0) }
+    var days by remember { mutableIntStateOf(0) }
+    var label by remember { mutableStateOf("") }
+    var sound by remember { mutableStateOf(sounds.firstOrNull()?.uri) }
+    var preview by remember { mutableStateOf<Ringtone?>(null) }
+    DisposableEffect(Unit) { onDispose { runCatching { preview?.stop() } } }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(color = Color(0xFF161C22), shape = RoundedCornerShape(20.dp), modifier = Modifier.width(720.dp)) {
+            Column(
+                Modifier.padding(horizontal = 22.dp, vertical = 14.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("New alarm", color = Color.White, fontSize = 22.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumberStepper(
+                        if (is24) "%02d".format(hour) else "%d".format(if (hour % 12 == 0) 12 else hour % 12),
+                        up = { hour = (hour + 1) % 24 }, down = { hour = (hour + 23) % 24 },
+                    )
+                    Text(":", color = Color.White, fontSize = 30.sp)
+                    NumberStepper(
+                        "%02d".format(minute),
+                        up = { minute = (minute + 1) % 60 }, down = { minute = (minute + 59) % 60 },
+                    )
+                    if (!is24) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = 4.dp)) {
+                            listOf(false, true).forEach { pm ->
+                                val on = (hour >= 12) == pm
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(10.dp))
+                                        .background(if (on) Color(0xFF3D6EA8) else FIELD)
+                                        .clickable {
+                                            val h12 = hour % 12
+                                            hour = if (pm) h12 + 12 else h12
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                                ) { Text(if (pm) "PM" else "AM", color = Color.White, fontSize = 14.sp) }
+                            }
                         }
                     }
-                    OutlinedTextField(label, { label = it.take(24) }, label = { Text("Label (optional)") }, singleLine = true)
                 }
-            },
-            confirmButton = { TextButton(onClick = { Timekeeper.addAlarm(state.hour, state.minute, days, label); alarmDialog = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { alarmDialog = false }) { Text("Cancel") } },
-        )
+                // Days on their own row: beside the time the last two chips were cut off.
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Repeat", color = DIM, fontSize = 14.sp, modifier = Modifier.width(60.dp))
+                    listOf("M", "T", "W", "T", "F", "S", "S").forEachIndexed { i, l ->
+                        FilterChip(
+                            selected = days and (1 shl i) != 0,
+                            onClick = { days = days xor (1 shl i) },
+                            label = { Text(l, fontSize = 14.sp) },
+                        )
+                    }
+                    Text(daysText(days), color = DIM, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Sound", color = DIM, fontSize = 14.sp, modifier = Modifier.width(60.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        items(sounds) { s ->
+                            FilterChip(
+                                selected = sound == s.uri,
+                                onClick = {
+                                    sound = s.uri
+                                    runCatching { preview?.stop() }
+                                    preview = runCatching { RingtoneManager.getRingtone(ctx, android.net.Uri.parse(s.uri))?.also { it.play() } }.getOrNull()
+                                },
+                                label = { Text(s.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        label, { label = it.take(24) }, label = { Text("Label (optional)") }, singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Button(onClick = { onSave(hour, minute, days, label, sound) }) { Text("Save") }
+                }
+            }
+        }
+    }
+}
+
+/** [-] 07 [+] : a number with two tap targets, so the whole row fits one screen line. */
+@Composable
+private fun NumberStepper(value: String, up: () -> Unit, down: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        StepButton("−", down)
+        Text(value, color = Color.White, fontSize = 34.sp, textAlign = TextAlign.Center, modifier = Modifier.width(52.dp))
+        StepButton("+", up)
+    }
+}
+
+@Composable
+private fun StepButton(symbol: String, onClick: () -> Unit) {
+    Box(
+        Modifier.height(40.dp).width(44.dp).clip(RoundedCornerShape(12.dp)).background(FIELD).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(symbol, color = Color.White, fontSize = 20.sp) }
+}
+
+/** Small tap chip used for the quick timer lengths. */
+@Composable
+private fun QuickChip(text: String, modifier: Modifier = Modifier, bold: Boolean = false, onClick: () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(50)).background(FIELD).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = Color.White, fontSize = 14.sp, fontWeight = if (bold) androidx.compose.ui.text.font.FontWeight.Bold else null, maxLines = 1)
+    }
+}
+
+/** Stopwatch: big time on the left, Start/Stop, Lap and Reset on the right. Runs even when this page is left. */
+@Composable
+private fun StopwatchCard(modifier: Modifier = Modifier) {
+    val sw by Stopwatch.state.collectAsState()
+    var tick by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(sw.running) {
+        while (sw.running) {
+            tick = SystemClock.elapsedRealtime()
+            delay(50)
+        }
+    }
+    val elapsed = if (sw.running) sw.elapsed(tick) else sw.elapsed()
+    Column(
+        modifier.fillMaxWidth().background(CARD, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        // The time gets its own line: with three buttons beside it, a full time such as 1:02:03.07 was cut off.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Stopwatch", color = DIM, fontSize = 12.sp)
+                Text(fmtStopwatch(elapsed), color = Color.White, fontSize = 30.sp, maxLines = 1, softWrap = false)
+            }
+            if (sw.laps.isNotEmpty()) {
+                Text(
+                    "${sw.laps.size} lap${if (sw.laps.size == 1) "" else "s"} · last ${fmtStopwatch(sw.laps.last())}",
+                    color = DIM, fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.End,
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(onClick = { if (sw.running) Stopwatch.stop() else Stopwatch.start() }, modifier = Modifier.height(38.dp)) {
+                Text(if (sw.running) "Stop" else "Start", fontSize = 14.sp)
+            }
+            OutlinedButton(onClick = { Stopwatch.lap() }, enabled = sw.running || sw.banked > 0, modifier = Modifier.height(38.dp)) {
+                Text("Lap", fontSize = 14.sp)
+            }
+            OutlinedButton(onClick = { Stopwatch.reset() }, enabled = elapsed > 0, modifier = Modifier.height(38.dp)) {
+                Text("Reset", fontSize = 14.sp)
+            }
+        }
     }
 }
 

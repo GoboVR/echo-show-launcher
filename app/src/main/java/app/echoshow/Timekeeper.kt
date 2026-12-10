@@ -12,8 +12,8 @@ import java.util.Calendar
 
 data class TimerItem(val id: Long, val label: String, val endAt: Long)
 
-/** days: bit0 = Monday ... bit6 = Sunday; 0 = one-shot (next occurrence only). */
-data class AlarmItem(val id: Long, val hour: Int, val minute: Int, val days: Int, val label: String, val enabled: Boolean)
+/** days: bit0 = Monday ... bit6 = Sunday; 0 = one-shot (next occurrence only). sound: ringtone URI, null = the default alarm sound. */
+data class AlarmItem(val id: Long, val hour: Int, val minute: Int, val days: Int, val label: String, val enabled: Boolean, val sound: String? = null)
 
 /**
  * Timers and alarms: stored in SharedPreferences, scheduled with AlarmManager.setAlarmClock (exact, survives Doze),
@@ -60,8 +60,8 @@ object Timekeeper {
 
     // ---- alarms ----
     @Synchronized
-    fun addAlarm(hour: Int, minute: Int, days: Int, label: String): AlarmItem {
-        val a = AlarmItem(System.currentTimeMillis(), hour, minute, days, label.trim(), true)
+    fun addAlarm(hour: Int, minute: Int, days: Int, label: String, sound: String? = null): AlarmItem {
+        val a = AlarmItem(System.currentTimeMillis(), hour, minute, days, label.trim(), true, sound)
         _alarms.value = _alarms.value + a
         saveAlarms(); schedule(KIND_ALARM, a.id, nextTrigger(a))
         return a
@@ -107,7 +107,7 @@ object Timekeeper {
             if (a.days == 0) {
                 _alarms.value = _alarms.value.map { if (it.id == id) it.copy(enabled = false) else it }; saveAlarms()
             } else schedule(KIND_ALARM, id, nextTrigger(a, System.currentTimeMillis() + 60_000L))
-            RingService.start(app, a.label.ifBlank { "Alarm" }, snoozeSeconds = 9 * 60)
+            RingService.start(app, a.label.ifBlank { "Alarm" }, snoozeSeconds = 9 * 60, sound = a.sound)
         }
     }
 
@@ -143,7 +143,10 @@ object Timekeeper {
 
     private fun saveAlarms() = prefs.edit().putString("alarms", JSONArray().also { arr ->
         _alarms.value.forEach {
-            arr.put(JSONObject().put("id", it.id).put("h", it.hour).put("m", it.minute).put("days", it.days).put("label", it.label).put("on", it.enabled))
+            arr.put(
+                JSONObject().put("id", it.id).put("h", it.hour).put("m", it.minute).put("days", it.days)
+                    .put("label", it.label).put("on", it.enabled).put("sound", it.sound ?: JSONObject.NULL),
+            )
         }
     }.toString()).apply()
 
@@ -155,7 +158,12 @@ object Timekeeper {
     private fun readAlarms(): List<AlarmItem> = runCatching {
         val arr = JSONArray(prefs.getString("alarms", "[]"))
         List(arr.length()) { i ->
-            arr.getJSONObject(i).let { AlarmItem(it.getLong("id"), it.getInt("h"), it.getInt("m"), it.getInt("days"), it.getString("label"), it.getBoolean("on")) }
+            arr.getJSONObject(i).let {
+                AlarmItem(
+                    it.getLong("id"), it.getInt("h"), it.getInt("m"), it.getInt("days"), it.getString("label"), it.getBoolean("on"),
+                    sound = if (it.has("sound") && !it.isNull("sound")) it.getString("sound") else null,
+                )
+            }
         }
     }.getOrDefault(emptyList())
 

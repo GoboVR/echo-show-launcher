@@ -11,7 +11,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -42,6 +42,7 @@ class RingService : Service() {
         }
         val text = intent?.getStringExtra("text") ?: "Alarm"
         val snooze = intent?.getIntExtra("snooze", 0) ?: 0
+        val sound = intent?.getStringExtra("sound")
         current.value = RingInfo(text, snooze)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH, "Alarms and timers", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) })
@@ -51,27 +52,31 @@ class RingService : Service() {
             .setCategory(Notification.CATEGORY_ALARM).setFullScreenIntent(full, true).setContentIntent(full).setOngoing(true).build()
         startForeground(NOTIF_ID, n)
         runCatching { startActivity(Intent(this, RingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        startSound()
+        startSound(sound)
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({ stopRinging() }, 10 * 60_000L)
         return START_NOT_STICKY
     }
 
-    private fun startSound() {
-        player?.release()
+    /** Plays [sound] (a ringtone URI from the alarm) in a loop; falls back to the default alarm sound if it will not load. */
+    private fun startSound(sound: String?) {
+        player?.release(); player = null
         val am = getSystemService(AudioManager::class.java)
         val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
         if (am.getStreamVolume(AudioManager.STREAM_ALARM) < max * 6 / 10) am.setStreamVolume(AudioManager.STREAM_ALARM, max * 6 / 10, 0)
-        val uri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        player = MediaPlayer().apply {
-            setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+        val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+        player = makePlayer(sound, attrs) ?: makePlayer(null, attrs)
+    }
+
+    private fun makePlayer(sound: String?, attrs: AudioAttributes): MediaPlayer? = runCatching {
+        val uri = sound?.let(Uri::parse) ?: AlarmSounds.defaultUri(this) ?: error("no alarm sound")
+        MediaPlayer().apply {
+            setAudioAttributes(attrs)
             setDataSource(this@RingService, uri)
             isLooping = true
             prepare(); start()
         }
-    }
+    }.getOrNull()
 
     private fun stopRinging() {
         handler.removeCallbacksAndMessages(null)
@@ -88,8 +93,10 @@ class RingService : Service() {
         val current = MutableStateFlow<RingInfo?>(null)
         val ringing: StateFlow<RingInfo?> = current
 
-        fun start(ctx: Context, text: String, snoozeSeconds: Int) {
-            ctx.startForegroundService(Intent(ctx, RingService::class.java).putExtra("text", text).putExtra("snooze", snoozeSeconds))
+        fun start(ctx: Context, text: String, snoozeSeconds: Int, sound: String? = null) {
+            ctx.startForegroundService(
+                Intent(ctx, RingService::class.java).putExtra("text", text).putExtra("snooze", snoozeSeconds).putExtra("sound", sound),
+            )
         }
         fun send(ctx: Context, action: String) = ctx.startService(Intent(ctx, RingService::class.java).setAction(action))
     }
