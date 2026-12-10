@@ -77,4 +77,6 @@ dependencies {
     implementation("org.brotli:dec:0.1.2")
     implementation("org.java-websocket:Java-WebSocket:1.6.0")
     implementation("com.github.TeamNewPipe:nanojson:1d9e1aea9049fc9f85e68b43ba39fe7be1c1f751")
+    // PipePipeExtractor's generated protobuf classes (SABR) run on Square Wire at runtime.
+    implementation("com.squareup.wire:wire-runtime:6.4.1")
 }

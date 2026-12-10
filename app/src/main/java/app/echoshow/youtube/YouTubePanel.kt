@@ -38,11 +38,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
+import org.schabi.newpipe.extractor.search.filter.FilterItem
+import org.schabi.newpipe.extractor.services.youtube.search.filter.YoutubeFilters
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 private val Background = Color(0xFF101418)
@@ -163,7 +166,20 @@ private sealed interface SearchOutcome {
 /** Search YouTube with PipePipeExtractor. Failures are reported, not turned into "no results". */
 private suspend fun searchYouTube(query: String): SearchOutcome = withContext(Dispatchers.IO) {
     try {
-        val page = ServiceList.YouTube.getSearchExtractor(query).getInitialPage()
+        YouTubeBackend.ensureInit()
+        // The extractor reads its "what content" filter from the link handler and throws
+        // "we have a problem here" when there is none. The item must be the factory's own object,
+        // not a new one, so take "all" (YouTube's default) out of the factory's filter tree.
+        val factory = ServiceList.YouTube.searchQHFactory
+        val allFilter: FilterItem = factory.availableContentFilter.filterGroups
+            .flatMap { group -> group.filterItems.toList() }
+            .filterNotNull()
+            .firstOrNull { it.name.equals(YoutubeFilters.ALL, ignoreCase = true) }
+            ?: throw ExtractionException("no \"all\" search filter in the extractor")
+        val handler = factory.fromQuery(query, listOf(allFilter), null)
+        android.util.Log.d("EchoYT", "fetching page for '$query' via ${handler.url}")
+        val page = ServiceList.YouTube.getSearchExtractor(handler).getInitialPage()
+        android.util.Log.d("EchoYT", "got ${page.items.size} items for '$query'")
         val found = page.items
             .filterIsInstance<StreamInfoItem>()
             .map { item ->
@@ -178,10 +194,14 @@ private suspend fun searchYouTube(query: String): SearchOutcome = withContext(Di
                 )
             }
         SearchOutcome.Ok(found)
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: ExtractionException) {
         SearchOutcome.Failed("YouTube could not read the results: ${e.message ?: "unknown reason"}")
-    } catch (e: Exception) {
-        SearchOutcome.Failed("YouTube did not answer: ${e.message ?: "network error"}")
+    } catch (e: Throwable) {
+        // A library error (a missing class, for one) must show as text, not take the launcher down.
+        android.util.Log.d("EchoYT", "search failed for '$query'", e)
+        SearchOutcome.Failed("YouTube failed (${e.javaClass.simpleName}): ${e.message ?: "no message"}")
     }
 }
 

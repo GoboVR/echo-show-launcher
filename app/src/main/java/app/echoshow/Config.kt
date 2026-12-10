@@ -44,8 +44,9 @@ val DEFAULT_HIDDEN_APPS = setOf(
 enum class Page(val id: String, val label: String) {
     HOME("home", "Home (clock)"), TIMERS("timers", "Timers & alarms"), CALC("calc", "Calculator"), SCORES("scores", "Sports scores (needs Home Assistant)"),
     WEATHER("weather", "Weather"), CALENDAR("calendar", "Calendar (needs Home Assistant)"),
-    CONTROLS("controls", "Controls (needs Home Assistant)"), APPS("apps", "Apps"), BROWSER("browser", "Browser"),
-    YOUTUBE("youtube", "YouTube"),
+    // YOUTUBE comes before BROWSER: the browser page turns swiping off, so a page after it is out of reach.
+    CONTROLS("controls", "Controls (needs Home Assistant)"), APPS("apps", "Apps"), YOUTUBE("youtube", "YouTube"),
+    BROWSER("browser", "Browser"),
 }
 
 /** Pages that are enabled and can actually work with the current setup. */
