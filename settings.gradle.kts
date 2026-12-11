@@ -3,8 +3,7 @@ pluginManagement {
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    // JitPack serves com.github.TeamNewPipe:nanojson, which PipePipeExtractor needs.
-    repositories { google(); mavenCentral(); maven { url = uri("https://jitpack.io") } }
+    repositories { google(); mavenCentral() }
 }
 rootProject.name = "EchoShow"
 include(":app")

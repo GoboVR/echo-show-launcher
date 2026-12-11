@@ -26,8 +26,7 @@ A small, light launcher for an Echo Show 5 (960x480, 32-bit ARM, about 1 GB RAM)
 6. **Calendar** (needs Home Assistant): today and the next days from the Home Assistant calendars you choose.
 7. **Controls** (needs Home Assistant): big tiles for the lights, switches, scenes and scripts you choose (tap to toggle or run, long-press a light for brightness).
 8. **Apps**: every launchable app on the device, except the ones you hide.
-9. **YouTube**: search YouTube, scroll past the last card for more results, and tap a video to play it full screen. Tap the video for play/pause, 10 seconds back or forward, and a seek bar; the bar hides after five seconds. Playback takes H.264 (the Show has no VP9 or AV1 decoder), up to 1080p; no account is used.
-10. **Browser**: a small WebView browser with domain-level ad blocking (a bundled blocklist plus hiding of common empty ad slots). Pressing X asks whether to keep the tab (more RAM) or discard it.
+9. **Browser**: a small WebView browser with domain-level ad blocking (a bundled blocklist plus hiding of common empty ad slots). Pressing X asks whether to keep the tab (more RAM) or discard it.
 
 ## Setup
 
@@ -88,7 +87,6 @@ adb shell cmd package set-home-activity app.echoshow/.MainActivity   # optional:
 The release build is signed with the debug key (sideloading only).
 
 ## Third-party data
-- `libs/extractor-v5.6.2.jar` and `libs/timeago-parser-v5.6.2.jar`: [PipePipeExtractor](https://github.com/InfinityLoop1308/PipePipeExtractor) v5.6.2, a GPL-3.0 fork of the NewPipe Extractor, built from its source. The YouTube page uses it to search and to resolve the video streams.
 - `assets/aerial/*.json`: video lists in the format used by the AerialViews app (direct links to Apple and Amazon aerial videos; the videos belong to their owners and are streamed, not bundled).
 - `res/raw/apple_root_ca.pem`: Apple root CA, trusted only for `sylvan.apple.com` so Apple's video host works.
 - `assets/adblock/hosts.txt`: domains merged from the StevenBlack hosts list and the Peter Lowe ad server list, with parent-covered entries removed.
@@ -109,6 +107,6 @@ Also, to stop the mute button from sleeping the screen, change `key 116   POWER`
 
 ## License
 
-This launcher is free software under the **GNU General Public License v3.0** (see [`LICENSE`](LICENSE)). It includes the GPL-3.0 [PipePipeExtractor](https://github.com/InfinityLoop1308/PipePipeExtractor) library, so the whole app is GPL-3.0. The source of this app is this repository. If you pass a modified build to someone, give them its source under the same licence.
+This launcher is free software under the **GNU General Public License v3.0** (see [`LICENSE`](LICENSE)). The source of this app is this repository. If you pass a modified build to someone, give them its source under the same licence.
 
 Copyright (C) 2026 GoboVR.
