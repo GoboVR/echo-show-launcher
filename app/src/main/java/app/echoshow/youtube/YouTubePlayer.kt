@@ -46,6 +46,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +56,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -93,7 +95,7 @@ fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 android.util.Log.d("EchoYT", "playback error: ${error.errorCodeName}", error)
-                problem = "Playback failed (${error.errorCodeName}). Close the video and try another."
+                problem = describe(error)
             }
         }
         player.addListener(listener)
@@ -168,17 +170,6 @@ fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
             )
         }
 
-        problem?.let { text ->
-            Text(
-                text,
-                color = Color.White,
-                fontSize = 16.sp,
-                modifier = Modifier.align(Alignment.Center)
-                    .background(Color(0xCC101418))
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
-            )
-        }
-
         AnimatedVisibility(
             visible = controls,
             enter = fadeIn(tween(150)),
@@ -205,28 +196,31 @@ fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
                     }
                 }
 
-                // Play or pause, and jump ten seconds either way.
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(30.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SkipButton(back = true) {
-                        touch++
-                        player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0L))
-                    }
-                    PlayPauseButton(
-                        playing = wantsPlay,
-                        buffering = buffering,
+                // Play or pause, and jump ten seconds either way. Hidden while a problem
+                // message covers the middle of the screen: these buttons do nothing then.
+                if (problem == null) {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(30.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        touch++
-                        if (player.playWhenReady) player.pause() else player.play()
-                        wantsPlay = player.playWhenReady
-                    }
-                    SkipButton(back = false) {
-                        touch++
-                        val end = if (player.duration > 0) player.duration else Long.MAX_VALUE
-                        player.seekTo((player.currentPosition + 10_000).coerceAtMost(end))
+                        SkipButton(back = true) {
+                            touch++
+                            player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0L))
+                        }
+                        PlayPauseButton(
+                            playing = wantsPlay,
+                            buffering = buffering,
+                        ) {
+                            touch++
+                            if (player.playWhenReady) player.pause() else player.play()
+                            wantsPlay = player.playWhenReady
+                        }
+                        SkipButton(back = false) {
+                            touch++
+                            val end = if (player.duration > 0) player.duration else Long.MAX_VALUE
+                            player.seekTo((player.currentPosition + 10_000).coerceAtMost(end))
+                        }
                     }
                 }
 
@@ -294,6 +288,50 @@ fun YouTubePlayerScreen(video: YouTubeSearchResult, onClose: () -> Unit) {
                 }
             }
         }
+
+        // Last, so the message sits above the controls and nothing shows through it.
+        problem?.let { text ->
+            Text(
+                text,
+                color = Color.White,
+                fontSize = 16.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center)
+                    .padding(horizontal = 40.dp)
+                    .background(Color(0xF014181C))
+                    .padding(horizontal = 22.dp, vertical = 16.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Plain words for the failures people actually meet, instead of the player's own error names.
+ * The long ones say why YouTube refused the video, because that is what the app can find out.
+ */
+private fun describe(error: PlaybackException): String {
+    // The controls hide after five seconds, so say how to get the cross back.
+    val back = " Tap the screen, then ✕, and try another video."
+    return when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
+            val code = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+            when (code) {
+                403 -> "YouTube will not send this video to the app. Some videos need a sign-in." + back
+                404 -> "YouTube has no file for this video any more." + back
+                null -> "YouTube refused to send this video." + back
+                else -> "YouTube refused to send this video (error $code)." + back
+            }
+        }
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+            "The Show cannot reach YouTube. Check the Wi-Fi, then tap the video again."
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ->
+            "The Show cannot play the picture in this video." + back
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ->
+            "YouTube sent this video in a file the app cannot read." + back
+        else -> "This video did not play (${error.errorCodeName})." + back
     }
 }
 
