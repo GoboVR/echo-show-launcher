@@ -21,7 +21,7 @@ A small, light launcher for an Echo Show 5 (960x480, 32-bit ARM, about 1 GB RAM)
 1. **Home**: muted looping aerial videos with a big clock, running timers (with time left) and the next alarm. A light sensor picks day/dusk/night; at night the screen can go black with a dim red clock. A red bar shows at the top while the hardware mic-mute switch is on. A long press on the clock opens the settings for the video (on or off, Apple or Amazon sources), the video at night, and the brightness (follow the room light, or one fixed level).
 2. **Timers and alarms**: quick timers (1/5/10/15/30 min or custom) and repeating alarms, set by touch. They ring with a looping sound and a full-screen Stop/Snooze screen, and survive reboots.
 3. **Calculator**: a large-key calculator with brackets, and the running result shown before you press `=`.
-4. **Scores** (needs Home Assistant): a card for every ESPN Team Tracker sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.
+4. **Scores** (needs Home Assistant): a card for every [ESPN Team Tracker](https://github.com/vasqued2/ha-teamtracker) sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.
 5. **Weather**: current conditions, the next 24 hours and 5 days from Open-Meteo (no API key), for your Home Assistant home location or coordinates you enter.
 6. **Calendar** (needs Home Assistant): today and the next days from the Home Assistant calendars you choose.
 7. **Controls** (needs Home Assistant): big tiles for the lights, switches, scenes and scripts you choose (tap to toggle or run, long-press a light for brightness).
@@ -82,14 +82,14 @@ Android SDK (platform 35), JDK 17, Gradle wrapper included. Create `local.proper
 ```
 ./gradlew assembleRelease
 ```
-The APK is `app/build/outputs/apk/release/app-release.apk`. The release build is signed with the debug key (sideloading only).
+The APK is `app/build/outputs/apk/release/app-release.apk`. The release build is signed with the debug key (sideloading only). If you only want to install the launcher, you do not need to build it: take `app-release.apk` from the [releases](https://github.com/GoboVR/echo-show-launcher/releases).
 
 ## Install
 
 You need:
 - an unlocked Echo Show 5 (2nd gen, `cronos`) running LineageOS 18.1 (Android 11). Unlocking and flashing are not part of this repository;
 - `adb` on a computer, with the Echo connected by USB or over the network;
-- the APK from [Build](#build).
+- the APK: build it (see [Build](#build)) or download `app-release.apk` from the [releases](https://github.com/GoboVR/echo-show-launcher/releases).
 
 On the computer, connect the Echo and allow the key on its screen:
 ```
