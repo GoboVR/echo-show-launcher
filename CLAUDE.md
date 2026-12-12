@@ -27,6 +27,10 @@ This file is for an AI coding assistant (Claude Code) that is asked to set this 
 ```
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 ./gradlew assembleRelease            # log to a file, run in the background
+bash device/install.sh               # installs, sets home, adds the root helpers with adb root or su
+```
+`device/install.sh` needs root only for the helpers: it tries `adb root` and falls back to `su` (Magisk, KernelSU, APatch), which also needs `/system` to be writable. The parts it skips by hand:
+```
 adb install -r app/build/outputs/apk/release/app-release.apk
 adb shell pm grant app.echoshow android.permission.RECORD_AUDIO     # only if voice is wanted
 adb shell cmd package set-home-activity app.echoshow/.MainActivity  # only after the person agrees

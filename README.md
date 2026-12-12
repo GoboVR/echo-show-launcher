@@ -32,7 +32,7 @@ A small, light launcher for an Echo Show 5 (960x480, 32-bit ARM, about 1 GB RAM)
 
 Nothing about your home is stored in the app's code: everything below is stored only on the device.
 
-1. Install the app and make it the home app (see Build).
+1. Install the app and make it the home app (see [Install](#install)).
 2. On the Echo, long-press the clock screen. The dialog shows an address like `http://192.168.1.50:8929` and a 6-digit code.
 3. Open that address on a phone or computer on the same network and enter the code. The setup page lets you:
    - connect **Home Assistant** (its URL and a long-lived access token from your HA profile; the token is checked before it is saved),
@@ -81,10 +81,56 @@ Setting this up with an AI assistant? See [`CLAUDE.md`](CLAUDE.md).
 Android SDK (platform 35), JDK 17, Gradle wrapper included. Create `local.properties` with `sdk.dir=...`, then:
 ```
 ./gradlew assembleRelease
-adb install -r app/build/outputs/apk/release/app-release.apk
-adb shell cmd package set-home-activity app.echoshow/.MainActivity   # optional: make it the home app
 ```
-The release build is signed with the debug key (sideloading only).
+The APK is `app/build/outputs/apk/release/app-release.apk`. The release build is signed with the debug key (sideloading only).
+
+## Install
+
+You need:
+- an unlocked Echo Show 5 (2nd gen, `cronos`) running LineageOS 18.1 (Android 11). Unlocking and flashing are not part of this repository;
+- `adb` on a computer, with the Echo connected by USB or over the network;
+- the APK from [Build](#build).
+
+On the computer, connect the Echo and allow the key on its screen:
+```
+adb devices                              # the Echo must say "device", not "unauthorized"
+adb connect 192.168.1.50:5555            # only for network adb; once over USB run: adb tcpip 5555
+```
+
+### Root
+
+The launcher itself needs **no root**. It installs and runs as a normal app. The clock, the pages, timers, Home Assistant, voice and music all work without root.
+
+Root is needed only for the three optional helpers below, and you have two ways to get it:
+- **Rooted debugging** on a userdebug or eng LineageOS build: `adb root` gives a root shell and `adb remount` makes `/system` writable. This is the way tested on the Echo; `adb unroot` turns it off again.
+- **A root manager** (Magisk, KernelSU, APatch and similar) on a user build: `adb root` does not work, but `su` does, so the script runs the same setup through `su`. `/system` must be writable for that (your root manager's remount); if it is not, the script says so and stops. The first `su` may show a prompt on the Echo's screen: allow it.
+
+### One command
+
+With the Echo on `adb`, from the repository root:
+```
+bash device/install.sh                          # app/build/outputs/apk/release/app-release.apk
+bash device/install.sh path/to/app-release.apk  # another APK
+```
+It does this:
+1. installs the APK (`adb install -r`, so your settings stay on an update),
+2. grants the microphone permission (voice assistant),
+3. makes the launcher the home app (`--no-home` skips this, `--no-helpers` stops here),
+4. gets root: `adb root` and `adb remount`, or `su` from a root manager,
+5. runs [`device/install-root.sh`](device/install-root.sh) as root, which copies `camcover`, `powerctl` and `closeapps` to `/system/bin` and `/system/etc/init`,
+6. changes `key 116   POWER` to `key 116   BUTTON_16` in `/system/usr/keylayout/Generic.kl`, with `Generic.kl.bak` next to it,
+7. reboots the Echo.
+
+If neither `adb root` nor `su` works, the script stops after step 3 and says so: the launcher still works, the helpers are left out. If `adb remount` fails, run `adb disable-verity`, reboot the Echo, and run the script again. If `/system` is read-only, the script stops at step 5 and says so.
+
+### Done by hand
+
+Without the script:
+```
+adb install -r app/build/outputs/apk/release/app-release.apk
+adb shell cmd package set-home-activity app.echoshow/.MainActivity
+```
+For the helpers, see [Root helpers](#root-helpers-optional-need-root).
 
 ## Third-party data
 - `assets/aerial/*.json`: video lists in the format used by the AerialViews app (direct links to Apple and Amazon aerial videos; the videos belong to their owners and are streamed, not bundled).
@@ -93,17 +139,31 @@ The release build is signed with the debug key (sideloading only).
 
 - `app/src/main/assets/wakeword/`: openWakeWord feature models and wake-word models. The pre-trained wake-word models from openWakeWord are licensed **CC BY-NC-SA 4.0 (non-commercial)**; the `ok_nabu` model comes from the microWakeWord project. Check their licences before using this commercially.
 
-## Root helpers (optional, needs `adb root` once)
+## Root helpers (optional, need root)
 
-`device/` holds tiny init services for a userdebug LineageOS build; install with `adb root && adb remount`, push `*.sh` to `/system/bin/` (chmod 755) and `*.rc` to `/system/etc/init/`, then reboot:
+`device/` holds three tiny init services. [`device/install.sh`](device/install.sh) copies them with root; to do it yourself, first get a root shell:
+- rooted debugging: `adb root && adb remount`;
+- root manager: put `su -c` in front of each command that writes to `/system`, for example `adb shell "su -c 'cp /sdcard/camcover.sh /system/bin/camcover.sh'"`.
 
+Then:
+```
+for f in camcover powerctl closeapps; do
+  adb push device/$f.sh /system/bin/$f.sh
+  adb push device/$f.rc /system/etc/init/$f.rc
+done
+adb shell 'chmod 755 /system/bin/camcover.sh /system/bin/powerctl.sh /system/bin/closeapps.sh'
+adb shell 'chmod 644 /system/etc/init/camcover.rc /system/etc/init/powerctl.rc /system/etc/init/closeapps.rc'
+adb reboot
+```
+
+What they do:
 - `camcover`: the Show's camera slider acts as a screen power switch (closed = screen off, open = on).
 - `powerctl`: makes the launcher's power button work (restart / power off). Without it the button shows a message and does nothing.
 - `closeapps`: when the launcher is shown, force-stops every other launchable app (the launcher writes the package list to `Android/data/app.echoshow/files/closeapps`). The Show has about 1 GB RAM.
 
 Optional noise suppression: the Show ships Android's WebRTC pre-processing library (`/vendor/lib/soundfx/libaudiopreprocessing.so`) but leaves it switched off. To let the voice assistant use it, back up `/vendor/etc/audio_effects.xml`, then (with `adb root && adb remount`) add `<library name="pre_processing" path="libaudiopreprocessing.so"/>` inside `<libraries>` and `<effect name="agc" library="pre_processing" uuid="aa8130e0-66fc-11e0-bad0-0002a5d5c51b"/>` and `<effect name="ns" library="pre_processing" uuid="c06c8400-8e06-11e0-9cb6-0002a5d5c51b"/>` inside `<effects>`, and reboot. It removes steady noise (fans, hum), not other people's voices. Do not run `dumpsys media.audio_flinger` on the Show: it crashes the audio driver and all sound stays dead until a reboot.
 
-Also, to stop the mute button from sleeping the screen, change `key 116   POWER` to `key 116   BUTTON_16` in `/system/usr/keylayout/Generic.kl` (any valid key name that does nothing; an unknown name such as `F24` makes Android reject the whole file and the volume buttons stop working).
+`device/install.sh` also stops the mute button from sleeping the screen: it changes `key 116   POWER` to `key 116   BUTTON_16` in `/system/usr/keylayout/Generic.kl` and keeps `Generic.kl.bak`. Any valid key name that does nothing works; an unknown name such as `F24` makes Android reject the whole file and the volume buttons stop working.
 
 ## License
 
