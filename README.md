@@ -121,6 +121,8 @@ It does this:
 6. changes `key 116   POWER` to `key 116   BUTTON_16` in `/system/usr/keylayout/Generic.kl`, with `Generic.kl.bak` next to it,
 7. reboots the Echo.
 
+**Windows and macOS.** Instead of typing the command, double-click the file for your computer: `device\install.bat` on Windows, `device\install.command` on macOS. Both use the APK next to them, the APK you drop on them, or the build output, and they keep the window open so you can read the result. On macOS, if the system blocks the file, right-click it and choose Open.
+
 If neither `adb root` nor `su` works, the script stops after step 3 and says so: the launcher still works, the helpers are left out. If `adb remount` fails, run `adb disable-verity`, reboot the Echo, and run the script again. If `/system` is read-only, the script stops at step 5 and says so.
 
 ### Done by hand
