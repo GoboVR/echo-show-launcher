@@ -38,11 +38,13 @@
   triggers:
   - trigger: conversation
     command:
-    - (cancel|clear|delete|stop) [all|the|my] timers
-    - (cancel|clear|delete|stop) [the|my] timer
+    - (cancel|clear|delete|stop|turn off|shut off|kill) [all|the|my|these|those] timers
+    - (cancel|clear|delete|stop|turn off|shut off|kill) [the|my|this|that] timer [ringing]
+    - stop [the] timer
   conditions: []
   actions:
   - event: echoshow_timer_cancel
+  - event: echoshow_stop
   - set_conversation_response: Timers cancelled.
   mode: single
 - id: echoshow_voice_alarm
@@ -78,14 +80,31 @@
   mode: single
 - id: echoshow_voice_stop
   alias: 'Echo Show: voice stop alarm'
-  description: Silences a ringing alarm or timer on the Echo Show.
+  description: Silences a ringing alarm or timer on the Echo Show (and "shut up" / "stop").
   triggers:
   - trigger: conversation
     command:
-    - (stop|silence|dismiss) the (alarm|timer) [ringing]
+    - (stop|silence|dismiss|turn off|shut off|kill) [the|this|that|my] (alarm|timer|ringing) [ringing]
+    - stop [the] (ringing|noise|sound)
     - stop ringing
+    - (shut up|be quiet|quiet)
+    - stop
   conditions: []
   actions:
   - event: echoshow_stop
   - set_conversation_response: Stopped.
+  mode: single
+- id: echoshow_voice_alarm_cancel
+  alias: 'Echo Show: voice cancel alarms'
+  description: Turns off all alarms on the Echo Show (they stay in the list, switched off).
+  triggers:
+  - trigger: conversation
+    command:
+    - (cancel|clear|delete|remove|turn off|disable|shut off) [all|the|my|these|those] alarm
+    - (cancel|clear|delete|remove|turn off|disable|shut off) [all|the|my|these|those] alarms
+    - (cancel|clear|delete|remove|turn off|disable|shut off) [the|my|this|that] alarm [clock]
+  conditions: []
+  actions:
+  - event: echoshow_alarm_cancel
+  - set_conversation_response: Alarms cancelled.
   mode: single

@@ -11,8 +11,11 @@ import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.util.Log
 import app.echoshow.ConfigStore
+import app.echoshow.HaClient
+import app.echoshow.HistoryStore
 import app.echoshow.Timekeeper
 import app.echoshow.VolumeControl
+import org.json.JSONObject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +63,14 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
     @Volatile private var inbox = Channel<In>(Channel.UNLIMITED)
     private val timers = HashMap<String, Long>()
     private var diagFrames = 0; private var diagPeak = 0f; private var diagScore = 0f
+    @Volatile private var lastBestScore = 0f; @Volatile private var lastPeak = 0f; @Volatile private var lastThreshold = 0.5f
+    /** True while a voice turn (wake, listen, answer) is running; used to ignore our own satellite state changes. */
+    val turnActive: Boolean get() = runJob?.isActive == true
+
+    /** Live wake-word score, for the setup page test. */
+    fun diagJson(): JSONObject = JSONObject()
+        .put("watching", watching).put("phase", _ui.value.phase.name)
+        .put("score", lastBestScore.toDouble()).put("threshold", lastThreshold.toDouble()).put("peak", lastPeak.toDouble())
 
     private val mac: String by lazy {
         prefs.getString("mac", null) ?: run {
@@ -83,9 +94,19 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         if (busy && !speaking) return@Listener
         val fired = e.process(frame)
         diagFrames++; if (rms > diagPeak) diagPeak = rms; if (e.lastScore > diagScore) diagScore = e.lastScore
-        if (diagFrames >= 37) { Log.i(TAG, "wake: peak level %.4f, best score %.3f (needs %.2f)".format(diagPeak, diagScore, e.threshold)); diagFrames = 0; diagPeak = 0f; diagScore = 0f }
+        if (diagFrames >= 37) { Log.i(TAG, "wake: peak level %.4f, best score %.3f (needs %.2f)".format(diagPeak, diagScore, e.threshold)); lastBestScore = diagScore; lastPeak = diagPeak; lastThreshold = e.threshold; diagFrames = 0; diagPeak = 0f; diagScore = 0f }
         if (fired) scope.launch(Dispatchers.IO) {
+            val bargeIn = busy && speaking
             if (busy) { Log.i(TAG, "barge-in"); runJob?.cancelAndJoin() }
+            // EchoMuse (the Echo Dot) and the Show both answer "Hey Jarvis". Wait a moment: if another Assist
+            // satellite started a turn for the same wake word, stay quiet with no chime, no error and no request.
+            if (!bargeIn && ConfigStore.config.value.yieldToOthers) {
+                delay(ARBITRATION_MS)
+                if (HaClient.otherSatelliteActiveSince((ARBITRATION_MS + 1100).toInt())) {
+                    Log.i(TAG, "another satellite heard the wake word; staying quiet")
+                    return@launch
+                }
+            }
             run(null, phrase(ConfigStore.config.value.wakeWord))
         }
     }
@@ -187,6 +208,7 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
                 Log.w(TAG, "turn failed", e)
+                if (e.message?.contains("duplicate", true) == true) { _ui.value = VoiceUi(idle()); return@launch }
                 _ui.value = VoiceUi(VoicePhase.ERROR, error = e.message ?: "Something went wrong")
                 chime(false); delay(4000); _ui.value = VoiceUi(idle())
             }
@@ -200,10 +222,12 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         inbox = Channel(Channel.UNLIMITED)
         val inbox = this.inbox
         _ui.value = VoiceUi(VoicePhase.LISTENING)
-        chime(true); delay(250)
         srv.send(90, PbWriter().bool(1, true).str(2, conversationId ?: "").varint(3, 0).msg(4, PbWriter().varint(1, 2).varint(2, 31).float32(3, 1.0f)).str(5, wakePhrase))   // field 4: audio settings: noise suppression 2, auto gain 31 dBFS, volume_multiplier 1.0 (unset = 0.0 = silence on HA 2026.12)
         val first = withTimeoutOrNull(5000) { inbox.receive() } ?: throw IllegalStateException("Home Assistant didn't answer")
         if (first is In.Response && first.error) throw IllegalStateException("Home Assistant couldn't start the assistant")
+        // Chime only after Home Assistant accepted the turn, so a satellite that loses a wake-word race (duplicate
+        // wake word) does not beep while the other Echo answers.
+        chime(true); delay(150)
 
         val micOpen = java.util.concurrent.atomic.AtomicBoolean(true)
         val endpointer = if (conversationId != null) Endpointer(noSpeechTimeoutMs = 4500) else Endpointer()
@@ -231,6 +255,7 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         mic.add(streamer)
 
         var next: String? = null; var follow = false; var convId = conversationId
+        var transcript = ""; var reply = ""
         var ttsStarted = false; var ttsDone = false; var player: TtsPlayer? = null; var ended = false
         val deadline = System.currentTimeMillis() + 120_000
         try {
@@ -238,17 +263,17 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
                 val m = withTimeoutOrNull(if (ended) 4_000 else 100_000) { inbox.receive() } ?: break
                 when (m) {
                     is In.Event -> when (m.type) {
-                        4 -> { closeMic(); _ui.value = VoiceUi(VoicePhase.PROCESSING, transcript = m.data["text"].orEmpty()) }
+                        4 -> { closeMic(); transcript = m.data["text"].orEmpty(); _ui.value = VoiceUi(VoicePhase.PROCESSING, transcript = transcript) }
                         12 -> { closeMic(); if (_ui.value.phase == VoicePhase.LISTENING) _ui.value = _ui.value.copy(phase = VoicePhase.PROCESSING) }
                         6 -> { follow = m.data["continue_conversation"] == "1" && app.echoshow.ConfigStore.config.value.followUp; m.data["conversation_id"]?.takeIf { it.isNotBlank() }?.let { convId = it }
-                            _ui.value = _ui.value.copy(phase = VoicePhase.RESPONDING, response = m.data["speech"].orEmpty()) }
+                            reply = m.data["speech"].orEmpty(); _ui.value = _ui.value.copy(phase = VoicePhase.RESPONDING, response = reply) }
                         8 -> ttsStarted = true
                         98 -> { ttsStarted = true; speaking = true; player = player ?: TtsPlayer() }
                         99 -> { player?.finish(); ttsDone = true }
                         2 -> { ended = true; if (!ttsStarted || ttsDone) break }
                         0 -> {
                             val code = m.data["code"].orEmpty()
-                            if (code == "stt-no-text-recognized" || code == "no_wake_word") { _ui.value = VoiceUi(idle()); return null }
+                            if (code == "stt-no-text-recognized" || code == "no_wake_word" || code.contains("duplicate")) { _ui.value = VoiceUi(idle()); return null }
                             throw IllegalStateException(m.data["message"] ?: "Assist error")
                         }
                     }
@@ -260,6 +285,7 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
                 }
             }
         } finally { speaking = false; closeMic(); player?.release() }
+        if (transcript.isNotBlank() && reply.isNotBlank()) HistoryStore.add(transcript, reply)
         if (follow) next = convId
         if (next == null) { _ui.value = VoiceUi(idle()) }
         return next
@@ -310,6 +336,8 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
 
     companion object {
         private const val TAG = "VoiceSatellite"
+        /** How long to wait after the wake word to see if another Echo (the Echo Dot) heard it too. */
+        private const val ARBITRATION_MS = 700L
         /** VOICE_ASSISTANT | SPEAKER | API_AUDIO | TIMERS | ANNOUNCE | START_CONVERSATION */
         const val FLAGS = 1 or 2 or 4 or 8 or 16 or 32
         val WAKE_PHRASES = linkedMapOf("hey_jarvis" to "Hey Jarvis", "ok_nabu" to "Okay Nabu", "alexa" to "Alexa", "hey_mycroft" to "Hey Mycroft")

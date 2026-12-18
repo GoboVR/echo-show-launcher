@@ -33,6 +33,7 @@ class ControlService : Service() {
         ConfigStore.init(this)
         VolumeControl.init(this)
         HaClient.init(this)
+        HistoryStore.init(this)
         if (sendspin == null) sendspin = app.echoshow.sendspin.SendspinPlayer(applicationContext, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.e("Sendspin", "failed", e) })).also { it.start() }
         if (voice == null) voice = app.echoshow.assist.VoiceSatellite(applicationContext, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.e("VoiceSatellite", "failed", e) })).also { app.echoshow.assist.VoiceSatellite.instance.value = it; it.start() }
         HaClient.startListening()
@@ -115,6 +116,7 @@ class ControlService : Service() {
         }
         "/api/assist" -> { assistTrigger(); 200 to JSONObject().put("ok", true).toString() }
         "/api/miclevel" -> 200 to micLevels()
+        "/api/wakelevel" -> 200 to (app.echoshow.assist.VoiceSatellite.instance.value?.diagJson() ?: JSONObject().put("watching", false)).toString()
         "/api/newcode" -> { ConfigStore.newPairCode(); 200 to JSONObject().put("ok", true).toString() }
         else -> 404 to JSONObject().put("error", "not found").toString()
     }

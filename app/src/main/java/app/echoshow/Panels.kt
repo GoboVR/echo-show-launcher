@@ -60,6 +60,7 @@ fun HomePanel(color: Color, onLongPress: () -> Unit = {}) {
     ) {
         ClockFace(color, Modifier.align(Alignment.Center))
         SystemButtons(color, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp))
+        QuickActions(Modifier.align(Alignment.TopStart).padding(top = 8.dp, start = 8.dp), color)
         TimerChips(Modifier.align(Alignment.BottomCenter).padding(bottom = 30.dp), color)
         NowPlayingCard(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 16.dp))
     }

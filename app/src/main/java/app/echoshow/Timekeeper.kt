@@ -80,6 +80,15 @@ object Timekeeper {
         _alarms.value = _alarms.value.filter { it.id != id }; saveAlarms()
     }
 
+    /** Disable every alarm (cancel them by voice). Returns how many were on. */
+    @Synchronized
+    fun cancelAllAlarms(): Int {
+        val n = _alarms.value.count { it.enabled }
+        _alarms.value = _alarms.value.map { if (it.enabled) it.copy(enabled = false) else it }
+        _alarms.value.forEach { cancelSchedule(KIND_ALARM, it.id) }
+        saveAlarms(); return n
+    }
+
     fun nextAlarmAt(): Long? = _alarms.value.filter { it.enabled }.minOfOrNull { nextTrigger(it) }
 
     fun nextTrigger(a: AlarmItem, from: Long = System.currentTimeMillis()): Long {

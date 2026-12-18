@@ -1,6 +1,7 @@
 package app.echoshow
 
 import android.content.Context
+import app.echoshow.assist.VoiceSatellite
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -203,6 +204,34 @@ object HaClient {
         return out.sortedWith(compareBy<TeamGame> { rank(it) }.thenBy { it.dateIso ?: "9" })
     }
 
+    /** Text command: ask Home Assistant's default conversation agent and return its spoken reply as text. */
+    fun converse(text: String): String {
+        if (!configured) error("Home Assistant isn't set up on this Echo yet")
+        val q = text.trim(); if (q.isEmpty()) return ""
+        val body = JSONObject().put("text", q).toString().toRequestBody("application/json".toMediaType())
+        val req = Request.Builder().url("$baseUrl/api/conversation/process").header("Authorization", "Bearer $token").post(body).build()
+        val raw = http.newBuilder().readTimeout(30, TimeUnit.SECONDS).build().newCall(req).execute().use {
+            val s = it.body?.string() ?: ""
+            if (!it.isSuccessful) error("Home Assistant error ${it.code}")
+            s
+        }
+        val r = JSONObject(raw).optJSONObject("response") ?: return ""
+        val speech = r.optJSONObject("speech")
+        return speech?.optJSONObject("plain")?.optString("speech")?.takeIf { it.isNotBlank() && it != "null" }
+            ?: speech?.optString("speech")?.takeIf { it.isNotBlank() && it != "null" }
+            ?: r.optString("text").takeIf { it.isNotBlank() && it != "null" }
+            ?: ""
+    }
+
+    // ---- Wake arbitration: another Assist satellite (e.g. the EchoMuse Echo Dot) started a turn ----
+    @Volatile private var lastOtherSatelliteAt = 0L
+
+    /** True if any Assist satellite changed to listening/processing within [withinMs] (monotonic clock). */
+    fun otherSatelliteActiveSince(withinMs: Int): Boolean {
+        val t = lastOtherSatelliteAt
+        return t != 0L && System.nanoTime() - t < withinMs.toLong() * 1_000_000L
+    }
+
     // ---- WebSocket: echoshow_* events (and ad-hoc subscriptions such as the Assist pipeline) ----
     @Volatile private var authed = false
     private val subs = java.util.concurrent.ConcurrentHashMap<Int, (JSONObject) -> Unit>()
@@ -222,9 +251,9 @@ object HaClient {
                 val m = JSONObject(text)
                 when (m.optString("type")) {
                     "auth_required" -> webSocket.send(JSONObject().put("type", "auth").put("access_token", token).toString())
-                    "auth_ok" -> { authed = true; listOf("echoshow_timer", "echoshow_timer_cancel", "echoshow_alarm", "echoshow_stop").forEachIndexed { i, ev ->
+                    "auth_ok" -> { authed = true; listOf("echoshow_timer", "echoshow_timer_cancel", "echoshow_alarm", "echoshow_stop", "echoshow_alarm_cancel").forEachIndexed { i, ev ->
                         webSocket.send(JSONObject().put("id", i + 1).put("type", "subscribe_events").put("event_type", ev).toString())
-                    } }
+                    }; webSocket.send(JSONObject().put("id", 6).put("type", "subscribe_events").put("event_type", "state_changed").toString()) }
                     "event" -> {
                         val cb = subs[m.optInt("id")]
                         if (cb != null) runCatching { cb(m.getJSONObject("event")) } else runCatching { handle(m.getJSONObject("event")) }
@@ -240,6 +269,16 @@ object HaClient {
 
     private fun handle(e: JSONObject) {
         val d = e.optJSONObject("data") ?: JSONObject()
+        if (e.optString("event_type") == "state_changed") {
+            // Ignore our own turn: while it runs, the Show's own assist_satellite entity changes state too.
+            if (VoiceSatellite.instance.value?.turnActive == true) return
+            val entity = d.optString("entity_id")
+            val st = d.optJSONObject("new_state")?.optString("state") ?: return
+            if (entity.startsWith("assist_satellite.") && st in setOf("listening", "processing", "responding", "recognizing")) {
+                lastOtherSatelliteAt = System.nanoTime()
+            }
+            return
+        }
         when (e.getString("event_type")) {
             "echoshow_timer" -> {
                 val secs = d.optInt("seconds", 0).takeIf { it > 0 } ?: (d.optDouble("minutes", 0.0) * 60).toInt()
@@ -251,6 +290,7 @@ object HaClient {
                 Timekeeper.addAlarm(h, m, d.optInt("days", 0), d.optString("label", ""))
             }
             "echoshow_stop" -> RingService.send(app, RingService.ACTION_STOP)
+            "echoshow_alarm_cancel" -> Timekeeper.cancelAllAlarms()
         }
     }
 }

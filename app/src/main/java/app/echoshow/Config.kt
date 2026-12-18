@@ -33,6 +33,8 @@ data class AppConfig(
     val wakeWordThreshold: Float = 0.5f,
     val micGain: Int = 4,
     val followUp: Boolean = false,
+    /** Stay quiet when another Assist satellite (for example an EchoMuse Echo Dot) heard the same wake word. */
+    val yieldToOthers: Boolean = true,
 )
 
 /** Stock system apps that are rarely useful on a Show (hidden from the Apps page, not uninstalled). */
@@ -91,6 +93,7 @@ object ConfigStore {
         .put("closeOtherApps", c.closeOtherApps)
         .put("sendspin", c.sendspin).put("speakerName", c.speakerName).put("sendspinDelayMs", c.sendspinDelayMs)
         .put("voiceAssist", c.voiceAssist).put("wakeWord", c.wakeWord).put("wakeWordThreshold", c.wakeWordThreshold.toDouble()).put("micGain", c.micGain).put("followUp", c.followUp)
+        .put("yieldToOthers", c.yieldToOthers)
 
     fun fromJson(j: JSONObject): AppConfig {
         fun strs(a: JSONArray?) = a?.let { (0 until it.length()).map { i -> it.getString(i) } }
@@ -111,6 +114,7 @@ object ConfigStore {
             wakeWordThreshold = j.optDouble("wakeWordThreshold", 0.5).toFloat(),
             micGain = j.optInt("micGain", 4),
             followUp = j.optBoolean("followUp", false),
+            yieldToOthers = j.optBoolean("yieldToOthers", true),
         )
     }
 }
