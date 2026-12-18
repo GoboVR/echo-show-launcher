@@ -19,8 +19,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,7 +46,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -293,7 +290,7 @@ private fun EchoApp(
     }
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
         // Double tap on any empty spot goes back to the clock screen.
-        detectTapGestures(onDoubleTap = { if (pager.currentPage != 0) scope.launch { pager.animateScrollToPage(0) } })
+        detectTapGestures(onDoubleTap = { if (pager.currentPage != 0) jump(0) })
     }) {
         // One long-lived video layer under the pager: it is never destroyed when swiping away, so coming
         // back does not need a new decoder (that produced a frozen frame). Other pages are opaque and cover it.
@@ -353,6 +350,7 @@ private fun EchoApp(
             count = pages.size,
             onPick = { jump(it) },
             onPages = { showPages = true },
+            onHome = { jump(0) },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
         // The card grows in and fades out, so the change of screen is soft.
@@ -402,6 +400,7 @@ private fun PageBar(
     count: Int,
     onPick: (Int) -> Unit,
     onPages: () -> Unit,
+    onHome: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val current = pager.currentPage
@@ -417,16 +416,17 @@ private fun PageBar(
             // The dot grows and brightens when its page is chosen; a tap shows a round ripple.
             val dotSize by animateDpAsState(if (on) 9.dp else 6.dp, tween(180), label = "dotSize")
             val dotAlpha by animateFloatAsState(if (on) 0.9f else 0.3f, tween(180), label = "dotAlpha")
+            // Wait for the double-tap timeout before picking a page, so a double tap here goes home
+            // instead of opening the Timers page (the dot under the finger).
             Box(
                 Modifier.width(26.dp).height(26.dp).clip(CircleShape)
-                    .clickable(enabled = !on, onClick = { onPick(i) }),
+                    .pointerInput(on, i) { detectTapGestures(onTap = { if (!on) onPick(i) }, onDoubleTap = { onHome() }) },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(dotSize).clip(CircleShape).background(Color.White.copy(alpha = dotAlpha)))
             }
         }
-        val press = remember { MutableInteractionSource() }
-        val pressed by press.collectIsPressedAsState()
+        var pressed by remember { mutableStateOf(false) }
         // The button lights up while a finger is on it, so a tap is answered straight away.
         val buttonColor by animateColorAsState(
             if (pressed) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.14f),
@@ -436,7 +436,13 @@ private fun PageBar(
             Modifier.padding(start = 4.dp).height(26.dp)
                 .clip(androidx.compose.foundation.shape.RoundedCornerShape(13.dp))
                 .background(buttonColor)
-                .clickable(interactionSource = press, indication = ripple(), onClick = onPages)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onPress = { pressed = true; tryAwaitRelease(); pressed = false },
+                        onTap = { onPages() },
+                        onDoubleTap = { onHome() },
+                    )
+                }
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
