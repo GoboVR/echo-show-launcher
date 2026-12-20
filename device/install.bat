@@ -1,5 +1,6 @@
 @echo off
-rem Double-click on Windows to install Echo Show Launcher on the Echo.
+rem Double-click on Windows to install Echo Show Launcher on the Echo (Show 5, 2nd gen, Android 11).
+rem Turn on USB debugging and Rooted debugging on the Echo first.
 rem It finds adb, picks the APK next to this file (or the one you drop on it),
 rem installs it, sets the home app, and adds the root helpers when root is there.
 setlocal
@@ -9,6 +10,22 @@ cd /d "%~dp0"
 set "PKG=app.echoshow"
 set "STAGE=/data/local/tmp/echoshow-install"
 set "OUT=%TEMP%\echoshow-install.txt"
+
+echo.
+echo   Echo Show Launcher installer (Echo Show 5, 2nd gen, Android 11)
+echo.
+echo   BEFORE YOU CONTINUE, on the Echo:
+echo     1. Open Settings ^> System ^> Developer options.
+echo        ^(If Developer options is hidden: Settings ^> System ^> About^, tap Build number 7 times.^)
+echo     2. Turn ON "USB debugging".
+echo     3. Turn ON "Rooted debugging".
+echo     4. Connect the Echo by USB ^(or on the computer run: adb connect ^<echo-ip^>:5555^).
+echo     5. Allow the key on the Echo's screen when the question appears.
+echo.
+echo   This installs the app, makes it the home app, adds the 3 root helpers,
+echo   then reboots the Echo. At the end it tells you to turn Rooted debugging off.
+echo.
+pause
 
 rem --- the APK: dropped on this file, next to it, or the build output
 set "APK=%~1"
@@ -79,11 +96,17 @@ if errorlevel 1 goto :failed
 adb shell "rm -rf %STAGE%" >nul 2>&1
 
 echo.
-echo == Rebooting
+echo == Turning root off and rebooting
+if "%USESU%"=="0" adb unroot >nul 2>&1
 adb reboot
 del "%OUT%" >nul 2>&1
 echo.
-echo Done.
+echo Done. The Echo is rebooting.
+echo.
+echo IMPORTANT: turn OFF Rooted debugging now.
+echo   On the Echo: Settings ^> System ^> Developer options ^> Rooted debugging ^> OFF.
+echo   Or on the computer: adb unroot
+echo   Turn off USB debugging too when you are done.
 pause
 exit /b 0
 
@@ -108,13 +131,14 @@ pause
 exit /b 1
 
 :noroot
-echo No root: adb root does not work and su is not available.
+echo No root: Rooted debugging is off and su is not available.
+echo Turn ON Rooted debugging in Developer options, then run this installer again.
 echo The launcher is installed and set as home. The three helpers are not installed.
 pause
 exit /b 1
 
 :noreMount
-echo remount failed. Try: adb disable-verity, reboot the Echo, then run this file again.
+echo remount failed. Try: adb disable-verity, reboot the Echo, then run this script again.
 pause
 exit /b 1
 
