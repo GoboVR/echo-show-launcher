@@ -9,12 +9,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -72,7 +75,12 @@ fun rememberNow(active: Boolean): Long {
     return now
 }
 
-/** Small row of running timers + next alarm, shown on the clock screen. */
+/**
+ * Small chips of running timers + next alarm, shown on the clock screen.
+ * The chips wrap onto more rows and are centered, so they never run off the side of the screen;
+ * each chip keeps one line, and a long label is cut with "…" instead of pushing the next chip out.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TimerChips(modifier: Modifier = Modifier, color: Color = Color.White) {
     val timers by Timekeeper.timers.collectAsState()
@@ -81,18 +89,30 @@ fun TimerChips(modifier: Modifier = Modifier, color: Color = Color.White) {
     val ctx = LocalContext.current
     val nextAlarm = remember(alarms, now / 60_000) { Timekeeper.nextAlarmAt() }
     if (timers.isEmpty() && nextAlarm == null) return
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        timers.sortedBy { it.endAt }.take(3).forEach { t ->
+    val sorted = timers.sortedBy { it.endAt }
+    FlowRow(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        sorted.take(3).forEach { t ->
             Text(
                 "⏱ " + (if (t.label.isNotBlank()) t.label + "  " else "") + fmtRemaining(t.endAt - now),
-                color = color, fontSize = 20.sp,
+                color = color, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 300.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
+        if (sorted.size > 3) {
+            Text(
+                "+${sorted.size - 3} more",
+                color = color, fontSize = 18.sp, maxLines = 1,
                 modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }
         if (nextAlarm != null) {
             Text(
                 "⏰ " + DateFormat.format(if (DateFormat.is24HourFormat(ctx)) "EEE HH:mm" else "EEE h:mm a", nextAlarm),
-                color = color.copy(alpha = 0.8f), fontSize = 16.sp,
+                color = color.copy(alpha = 0.8f), fontSize = 16.sp, maxLines = 1,
                 modifier = Modifier.background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 5.dp),
             )
         }
