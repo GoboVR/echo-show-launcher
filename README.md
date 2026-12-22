@@ -56,7 +56,7 @@ Once Home Assistant is linked, the Echo listens on the Home Assistant WebSocket 
 
 Ready-made voice automations for timers, alarms (with labels), cancelling alarms and stopping (including "stop", "shut up" and "turn off the timer") are in [`docs/home-assistant-voice-automations.yaml`](docs/home-assistant-voice-automations.yaml).
 
-The clock screen has four quick buttons: **Ask** (listen now, no wake word), **Type** (an on-screen keyboard for typed commands, answered by Home Assistant), **Recent** (the last five questions; tap "Ask again") and **Stop** (silence a ringing timer or alarm). A smaller example:  `set a timer for {minutes} minutes` fires event `echoshow_timer` with `seconds: "{{ trigger.slots.minutes|int * 60 }}"`.
+The clock screen has four quick buttons: **Ask** (listen now, no wake word), **Type** (an on-screen keyboard for typed commands, answered by Home Assistant), **Recent** (the last five questions; tap "Ask again") and **Stop** (silence a ringing timer or alarm). A smaller example: `set a timer for {minutes} minutes` fires event `echoshow_timer` with `seconds: "{{ trigger.slots.minutes|int * 60 }}"`.
 
 ### Timer/alarm HTTP API
 
@@ -71,29 +71,54 @@ GET /status                    GET /stop   (silence a ringing alarm)
 ```
 
 ## Voice assistant, music speaker and games
-- **Voice assistant** (off by default): the Echo is an **ESPHome voice satellite**. Turn it on in the setup page and Home Assistant discovers it (ESPHome integration, port 6053); add it there like any ESP32 satellite. The wake word (Hey Jarvis, Okay Nabu, Alexa or Hey Mycroft, also selectable in Home Assistant) is detected on the Echo with [openWakeWord](https://github.com/dscripka/openWakeWord) and ONNX Runtime; nothing leaves the Echo before it. Then your speech streams to your Home Assistant Assist pipeline and the answer plays on the Echo. Home Assistant can also send announcements and start conversations, voice timers appear on the Echo's own timer list, and a Home Assistant media player controls the volume. The hardware mic switch always disables it. It needs the microphone permission, and the Echo's microphone is quiet, so there is a "Microphone gain" setting. Saying the wake word while it is talking interrupts it, and tapping the screen cancels it. Follow-up questions (Home Assistant asking for more after a reply) are ignored unless you turn on "Keep listening after Jarvis asks a question". When another Assist satellite (for example an Echo Dot running EchoMuse) hears the same wake word, the Show waits briefly, sees that the other satellite started a turn, and stays quiet with no chime and no error (turn "Stay quiet when another Echo heard the wake word too" off to disable this). The setup page also has a live wake-word test. Tip: if your assistant keeps asking questions, tell it in its prompt not to unless it truly needs to.
-- **Music speaker:** the Echo shows up as a [Sendspin](https://www.music-assistant.io) player (for example in Music Assistant) on port 8928. While it plays, the clock screen shows the cover art, title, artist and previous/play/stop/next buttons.
-- **Games:** see [`games/`](games/README.md) for patches that make old Android games fill the screen (bring your own APKs). Put the APKs in `games/` and run `patch-game.sh` (Linux/macOS) or `patch-game.bat` (Windows): it lists the APKs and you choose one; it finds the game by the file's SHA-256, so the name does not matter.
+
+### Voice assistant (off by default)
+
+The Echo is an **ESPHome voice satellite**. Turn it on in the setup page and Home Assistant discovers it (ESPHome integration, port 6053); add it there like any ESP32 satellite.
+
+- The wake word (Hey Jarvis, Okay Nabu, Alexa or Hey Mycroft, also selectable in Home Assistant) is detected on the Echo with [openWakeWord](https://github.com/dscripka/openWakeWord) and ONNX Runtime; nothing leaves the Echo before it.
+- Your speech then streams to your Home Assistant Assist pipeline and the answer plays on the Echo.
+- Home Assistant can also send announcements and start conversations, voice timers appear on the Echo's own timer list, and a Home Assistant media player controls the volume.
+- The hardware mic switch always disables it. It needs the microphone permission, and the Echo's microphone is quiet, so there is a "Microphone gain" setting.
+- Saying the wake word while it is talking interrupts it, and tapping the screen cancels it.
+- Follow-up questions (Home Assistant asking for more after a reply) are ignored unless you turn on "Keep listening after Jarvis asks a question".
+- When another Assist satellite (for example an Echo Dot running EchoMuse) hears the same wake word, the Show waits briefly, sees that the other satellite started a turn, and stays quiet with no chime and no error (turn "Stay quiet when another Echo heard the wake word too" off to disable this).
+- The setup page also has a live wake-word test.
+
+Tip: if your assistant keeps asking questions, tell it in its prompt not to unless it truly needs to.
+
+### Music speaker
+
+The Echo shows up as a [Sendspin](https://www.music-assistant.io) player (for example in Music Assistant) on port 8928. While it plays, the clock screen shows the cover art, title, artist and previous/play/stop/next buttons.
 
 The volume buttons and a Home Assistant / Music Assistant volume change show an on-screen slider on the clock screen.
+
+### Games
+
+See [`games/`](games/README.md) for patches that make old Android games fill the screen (bring your own APKs). Put the APKs in `games/` and run `patch-game.sh` (Linux/macOS) or `patch-game.bat` (Windows): it lists the APKs and you choose one; it finds the game by the file's SHA-256, so the name does not matter.
 
 Setting this up with an AI assistant? See [`CLAUDE.md`](CLAUDE.md).
 
 ## Build
+
 Android SDK (platform 35), JDK 17, Gradle wrapper included. Create `local.properties` with `sdk.dir=...`, then:
+
 ```
 ./gradlew assembleRelease
 ```
+
 The APK is `app/build/outputs/apk/release/app-release.apk`. The release build is signed with the debug key (sideloading only). If you only want to install the launcher, you do not need to build it: take `app-release.apk` from the [releases](https://github.com/GoboVR/echo-show-launcher/releases).
 
 ## Install
 
 You need:
+
 - an unlocked Echo Show 5 (2nd gen, `cronos`) running LineageOS 18.1 (Android 11). Unlocking and flashing are not part of this repository;
 - `adb` on a computer, with the Echo connected by USB or over the network;
 - the APK: build it (see [Build](#build)) or download `app-release.apk` from the [releases](https://github.com/GoboVR/echo-show-launcher/releases).
 
 On the computer, connect the Echo and allow the key on its screen:
+
 ```
 adb devices                              # the Echo must say "device", not "unauthorized"
 adb connect 192.168.1.50:5555            # only for network adb; once over USB run: adb tcpip 5555
@@ -104,17 +129,21 @@ adb connect 192.168.1.50:5555            # only for network adb; once over USB r
 The launcher itself needs **no root**. It installs and runs as a normal app. The clock, the pages, timers, Home Assistant, voice and music all work without root.
 
 Root is needed only for the three optional helpers below, and you have two ways to get it:
+
 - **Rooted debugging** on a userdebug or eng LineageOS build: `adb root` gives a root shell and `adb remount` makes `/system` writable. This is the way tested on the Echo; the installer runs `adb unroot` when it is done, and you should also turn Rooted debugging off in Developer options.
 - **A root manager** (Magisk, KernelSU, APatch and similar) on a user build: `adb root` does not work, but `su` does, so the script runs the same setup through `su`. `/system` must be writable for that (your root manager's remount); if it is not, the script says so and stops. The first `su` may show a prompt on the Echo's screen: allow it.
 
 ### One command
 
 With the Echo on `adb`, from the repository root:
+
 ```
 bash device/install.sh                          # app/build/outputs/apk/release/app-release.apk
 bash device/install.sh path/to/app-release.apk  # another APK
 ```
+
 It does this:
+
 1. installs the APK (`adb install -r`, so your settings stay on an update),
 2. grants the microphone permission (voice assistant),
 3. makes the launcher the home app (`--no-home` skips this, `--no-helpers` stops here),
@@ -134,26 +163,30 @@ If neither `adb root` nor `su` works, the script stops after step 3 and says so:
 ### Done by hand
 
 Without the script:
+
 ```
 adb install -r app/build/outputs/apk/release/app-release.apk
 adb shell cmd package set-home-activity app.echoshow/.MainActivity
 ```
+
 For the helpers, see [Root helpers](#root-helpers-optional-need-root).
 
 ## Third-party data
+
 - `assets/aerial/*.json`: video lists in the format used by the AerialViews app (direct links to Apple and Amazon aerial videos; the videos belong to their owners and are streamed, not bundled).
 - `res/raw/apple_root_ca.pem`: Apple root CA, trusted only for `sylvan.apple.com` so Apple's video host works.
 - `assets/adblock/hosts.txt`: domains merged from the StevenBlack hosts list and the Peter Lowe ad server list, with parent-covered entries removed.
-
 - `app/src/main/assets/wakeword/`: openWakeWord feature models and wake-word models. The pre-trained wake-word models from openWakeWord are licensed **CC BY-NC-SA 4.0 (non-commercial)**; the `ok_nabu` model comes from the microWakeWord project. Check their licences before using this commercially.
 
 ## Root helpers (optional, need root)
 
 `device/` holds three tiny init services. [`device/install.sh`](device/install.sh) copies them with root; to do it yourself, first get a root shell:
+
 - rooted debugging: `adb root && adb remount`;
 - root manager: put `su -c` in front of each command that writes to `/system`, for example `adb shell "su -c 'cp /sdcard/camcover.sh /system/bin/camcover.sh'"`.
 
 Then:
+
 ```
 for f in camcover powerctl closeapps; do
   adb push device/$f.sh /system/bin/$f.sh
@@ -165,6 +198,7 @@ adb reboot
 ```
 
 What they do:
+
 - `camcover`: the Show's camera slider acts as a screen power switch (closed = screen off, open = on).
 - `powerctl`: makes the launcher's power button work (restart / power off). Without it the button shows a message and does nothing.
 - `closeapps`: when the launcher is shown, force-stops every other launchable app (the launcher writes the package list to `Android/data/app.echoshow/files/closeapps`). The Show has about 1 GB RAM.
