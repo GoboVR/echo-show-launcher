@@ -269,7 +269,7 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
                             reply = m.data["speech"].orEmpty(); _ui.value = _ui.value.copy(phase = VoicePhase.RESPONDING, response = reply) }
                         8 -> ttsStarted = true
                         98 -> { ttsStarted = true; speaking = true; player = player ?: TtsPlayer() }
-                        99 -> { player?.finish(); ttsDone = true }
+                        99 -> { player?.finish(); ttsDone = true; if (ended) break }
                         2 -> { ended = true; if (!ttsStarted || ttsDone) break }
                         0 -> {
                             val code = m.data["code"].orEmpty()
@@ -291,16 +291,43 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         return next
     }
 
-    /** Plays the TTS audio Home Assistant streams to us: 16 kHz, mono, 16-bit PCM. */
+    /**
+     * Plays the TTS audio Home Assistant streams to us: 16 kHz, mono, 16-bit PCM. The whole clip is collected first.
+     * AudioFlinger keeps a new streaming track in FS_FILLING until its buffer holds the full start threshold
+     * (the buffer capacity), so the clip is padded with silence to fill the whole buffer before play(). A track that
+     * stays under the threshold is disabled after ~0.6 s with "BUFFER TIMEOUT: remove(...)" and stays silent.
+     */
     private class TtsPlayer {
-        private val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setBufferSizeInBytes(16000 * 2).setTransferMode(AudioTrack.MODE_STREAM).build().also { it.play() }
-        private var frames = 0L
-        fun write(b: ByteArray) { track.write(b, 0, b.size); frames += b.size / 2 }
-        fun finish() { val end = System.currentTimeMillis() + 15_000; while (track.playbackHeadPosition < frames && System.currentTimeMillis() < end) Thread.sleep(50) }
-        fun release() { runCatching { track.stop() }; track.release() }
+        private val pcm = java.io.ByteArrayOutputStream()
+        fun write(b: ByteArray) { pcm.write(b) }
+        fun finish() {
+            val data = pcm.toByteArray()
+            val frames = data.size / 2
+            if (frames == 0) return
+            val secs = frames / 16000.0
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setBufferSizeInBytes(data.size + 1024).setTransferMode(AudioTrack.MODE_STREAM).build()
+            try {
+                val n = track.write(data, 0, data.size)
+                val cap = track.bufferSizeInFrames
+                val padBytes = maxOf(0, cap - frames) * 2
+                val padded = if (padBytes > 0) track.write(ByteArray(padBytes), 0, padBytes) else 0
+                Log.i(TAG, "tts: %.2fs clip, wrote %d of %d bytes, buffer %d frames, padded %d bytes".format(secs, n, data.size, cap, padded))
+                track.play()
+                val end = System.currentTimeMillis() + (secs * 1000).toLong() + 10_000
+                var head = 0
+                while (true) {
+                    head = track.playbackHeadPosition
+                    if (head >= frames || System.currentTimeMillis() >= end) break
+                    Thread.sleep(20)
+                }
+                Log.i(TAG, "tts: head %d of %d frames after %.2fs (played=%b)".format(head, frames, secs, head >= frames))
+            } catch (e: Exception) { Log.w(TAG, "tts playback failed", e) }
+            finally { runCatching { track.stop() }; track.release() }
+        }
+        fun release() {}
     }
 
     // ---- announcements ----
