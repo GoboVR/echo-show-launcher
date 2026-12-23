@@ -15,8 +15,8 @@ android {
         // The Echo Show 5 (2nd gen) runs LineageOS 18.1 = Android 11 (API 30), 32-bit ARM, ~1 GB RAM.
         minSdk = 30
         targetSdk = 30
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         ndk { abiFilters += setOf("armeabi-v7a") }
     }
 

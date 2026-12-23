@@ -73,14 +73,64 @@ object HaClient {
         val req = Request.Builder().url("$baseUrl/api/states").header("Authorization", "Bearer $token").build()
         val arr = http.newBuilder().readTimeout(15, TimeUnit.SECONDS).build().newCall(req).execute().use { JSONArray(it.body!!.string()) }
         val toggles = JSONArray(); val cals = JSONArray()
+        val cameras = JSONArray(); val buttons = JSONArray(); val doorbells = JSONArray(); val activities = JSONArray()
         val ok = setOf("light", "switch", "scene", "script", "input_boolean", "fan", "cover")
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i); val id = o.getString("entity_id"); val d = id.substringBefore('.')
-            val name = o.getJSONObject("attributes").optString("friendly_name", id)
+            val a = o.getJSONObject("attributes")
+            val name = a.optString("friendly_name", id)
             if (d in ok) toggles.put(JSONObject().put("id", id).put("name", name).put("domain", d))
             if (d == "calendar") cals.put(JSONObject().put("id", id).put("name", name))
+            if (d == "camera") cameras.put(JSONObject().put("id", id).put("name", name))
+            if (d == "button") buttons.put(JSONObject().put("id", id).put("name", name))
+            if (d == "event" && a.optString("device_class") == "doorbell") doorbells.put(JSONObject().put("id", id).put("name", name))
+            if (d == "binary_sensor" && (id.contains("ding") || name.lowercase().contains("ding") || a.optString("device_class") == "doorbell"))
+                doorbells.put(JSONObject().put("id", id).put("name", name))
+            if (d == "sensor" && a.optString("device_class") == "timestamp" && (id.contains("activity") || name.lowercase().contains("activity")))
+                activities.put(JSONObject().put("id", id).put("name", name))
         }
         return JSONObject().put("toggles", toggles).put("calendars", cals)
+            .put("cameras", cameras).put("buttons", buttons).put("doorbells", doorbells).put("activities", activities)
+    }
+
+    /** Current state object of one entity, or null. */
+    fun entityState(entity: String): JSONObject? {
+        if (!configured || entity.isBlank()) return null
+        return runCatching {
+            val req = Request.Builder().url("$baseUrl/api/states/$entity").header("Authorization", "Bearer $token").build()
+            http.newBuilder().readTimeout(10, TimeUnit.SECONDS).build().newCall(req).execute().use {
+                if (!it.isSuccessful) null else JSONObject(it.body!!.string())
+            }
+        }.getOrNull()
+    }
+
+    /** One JPEG frame from a camera entity's proxy image (camera.front_door_camera_snapshot, or the live camera). */
+    fun cameraSnapshot(entity: String): ByteArray? {
+        if (!configured || entity.isBlank()) return null
+        return runCatching {
+            val req = Request.Builder().url("$baseUrl/api/camera_proxy/$entity").header("Authorization", "Bearer $token").build()
+            http.newBuilder().readTimeout(12, TimeUnit.SECONDS).build().newCall(req).execute().use {
+                if (!it.isSuccessful) null else it.body?.bytes()
+            }
+        }.getOrNull()
+    }
+
+    /** Ask Home Assistant to refresh an entity (used before reading a new snapshot). */
+    fun updateEntity(entity: String) {
+        if (!configured || entity.isBlank()) return
+        runCatching { callService("homeassistant", "update_entity", JSONObject().put("entity_id", entity)) }
+    }
+
+    fun pressButton(entity: String) {
+        if (!configured || entity.isBlank()) return
+        runCatching { callService("button", "press", JSONObject().put("entity_id", entity)) }
+    }
+
+    /** Small JSON for the Ring View WebView player: WebSocket URL, token and live camera entity. Never logged. */
+    fun ringConfigJson(): String {
+        val wsUrl = baseUrl.replaceFirst("http", "ws") + "/api/websocket"
+        return JSONObject().put("ws", wsUrl).put("token", token)
+            .put("live", ConfigStore.config.value.ringLiveEntity).toString()
     }
 
 
@@ -253,7 +303,8 @@ object HaClient {
                     "auth_required" -> webSocket.send(JSONObject().put("type", "auth").put("access_token", token).toString())
                     "auth_ok" -> { authed = true; listOf("echoshow_timer", "echoshow_timer_cancel", "echoshow_alarm", "echoshow_stop", "echoshow_alarm_cancel").forEachIndexed { i, ev ->
                         webSocket.send(JSONObject().put("id", i + 1).put("type", "subscribe_events").put("event_type", ev).toString())
-                    }; webSocket.send(JSONObject().put("id", 6).put("type", "subscribe_events").put("event_type", "state_changed").toString()) }
+                    }; webSocket.send(JSONObject().put("id", 6).put("type", "subscribe_events").put("event_type", "state_changed").toString())
+                        webSocket.send(JSONObject().put("id", 7).put("type", "subscribe_events").put("event_type", "echoshow_doorbell").toString()) }
                     "event" -> {
                         val cb = subs[m.optInt("id")]
                         if (cb != null) runCatching { cb(m.getJSONObject("event")) } else runCatching { handle(m.getJSONObject("event")) }
@@ -270,10 +321,22 @@ object HaClient {
     private fun handle(e: JSONObject) {
         val d = e.optJSONObject("data") ?: JSONObject()
         if (e.optString("event_type") == "state_changed") {
+            val entity = d.optString("entity_id")
+            val newState = d.optJSONObject("new_state") ?: return
+            val st = newState.optString("state")
+            // Doorbell ding: binary_sensor turns on, or an event entity changes to a new timestamp.
+            val rc = ConfigStore.config.value
+            if (rc.ringDingEntity.isNotBlank() && entity == rc.ringDingEntity) {
+                val old = d.optJSONObject("old_state")?.optString("state")
+                val ding = when (entity.substringBefore('.')) {
+                    "binary_sensor" -> st == "on" && old != "on"
+                    "event" -> st != old && st.isNotBlank() && st !in setOf("unknown", "unavailable")
+                    else -> false
+                }
+                if (ding) Doorbell.trigger(app)
+            }
             // Ignore our own turn: while it runs, the Show's own assist_satellite entity changes state too.
             if (VoiceSatellite.instance.value?.turnActive == true) return
-            val entity = d.optString("entity_id")
-            val st = d.optJSONObject("new_state")?.optString("state") ?: return
             if (entity.startsWith("assist_satellite.") && st in setOf("listening", "processing", "responding", "recognizing")) {
                 lastOtherSatelliteAt = System.nanoTime()
             }
@@ -290,6 +353,7 @@ object HaClient {
                 Timekeeper.addAlarm(h, m, d.optInt("days", 0), d.optString("label", ""))
             }
             "echoshow_stop" -> RingService.send(app, RingService.ACTION_STOP)
+            "echoshow_doorbell" -> Doorbell.trigger(app)
             "echoshow_alarm_cancel" -> Timekeeper.cancelAllAlarms()
         }
     }

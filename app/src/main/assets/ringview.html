@@ -1,0 +1,238 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;opacity:0;transition:opacity .25s;display:block}
+video.on{opacity:1}
+</style></head>
+<body><video id="v" autoplay playsinline></video>
+<script>
+(function(){
+  var v = document.getElementById('v');
+  var cfg = null, ws = null, pc = null, subId = null, nextId = 10, sessionId = null;
+  var audioSender = null, localStream = null, pendingLocal = [], pendingRemote = [];
+  var running = false, generation = 0, muted = false, talkWanted = false, twoWay = null;
+  var waiters = {};
+
+  function status(state, err) {
+    var j = {state: state, error: err || '', twoWay: twoWay, muted: v.muted};
+    try { if (window.EchoRing && EchoRing.status) EchoRing.status(JSON.stringify(j)); } catch (e) {}
+  }
+  function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+  function uid() { return nextId++; }
+  function call(obj) {
+    return new Promise(function(res, rej) {
+      var i = uid();
+      waiters[i] = {res: res, rej: rej};
+      send(Object.assign({id: i}, obj));
+    });
+  }
+  function fail(msg) {
+    cleanup(false);
+    status('error', msg || 'Live view failed');
+  }
+  function cleanup(notify) {
+    running = false;
+    generation++;
+    try { if (pc) pc.close(); } catch (e) {}
+    pc = null; audioSender = null; sessionId = null;
+    try { if (ws) ws.close(); } catch (e) {}
+    ws = null; pendingLocal = []; pendingRemote = []; waiters = {};
+    if (localStream) { localStream.getTracks().forEach(function(t){ try { t.stop(); } catch (e) {} }); localStream = null; }
+    v.srcObject = null; v.classList.remove('on');
+    if (notify !== false) status('idle', '');
+  }
+
+  async function playVideo() {
+    try { await v.play(); } catch (e) {
+      if (!v.muted) {
+        v.muted = true; muted = true;
+        try { await v.play(); } catch (e2) {}
+        status(pc && pc.connectionState === 'connected' ? 'live' : 'connecting', '');
+      }
+    }
+  }
+
+  async function start() {
+    if (running) return;
+    cleanup(false);
+    running = true;
+    var gen = ++generation;
+    status('connecting', '');
+    var c;
+    try { c = JSON.parse(EchoRing.config()); } catch (e) { return fail('No Home Assistant link'); }
+    cfg = c;
+    nextId = 10; subId = null; twoWay = null; sessionId = null;
+    if (!cfg.live) return fail('No Ring live camera set in the setup page');
+    muted = false; v.muted = false; talkWanted = false;
+    var w;
+    try { w = new WebSocket(cfg.ws); } catch (e) { return fail('Home Assistant address is not valid'); }
+    ws = w;
+    w.onmessage = function(ev) {
+      if (gen !== generation) return;
+      var m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.type === 'auth_required') { w.send(JSON.stringify({type: 'auth', access_token: cfg.token})); return; }
+      if (m.type === 'auth_invalid') { fail('Home Assistant login failed'); return; }
+      if (m.type === 'auth_ok') { setup(w, gen); return; }
+      if (typeof m.id === 'number') {
+        if (m.type === 'event' && m.id === subId) { handleSignal(m.event, gen); return; }
+        var wt = waiters[m.id];
+        if (wt) {
+          delete waiters[m.id];
+          if (m.success) wt.res(m.result);
+          else wt.rej(new Error((m.error && m.error.message) || 'Home Assistant error'));
+          return;
+        }
+        if (m.id === subId && m.type === 'result' && !m.success) {
+          fail((m.error && m.error.message) || 'Camera WebRTC failed');
+        }
+      }
+    };
+    w.onerror = function() { if (gen === generation) fail('Home Assistant connection failed'); };
+    w.onclose = function() { if (gen === generation && running) fail('Home Assistant closed the connection'); };
+  }
+
+  async function setup(w, gen) {
+    try {
+      var cap = await call({type: 'camera/capabilities', entity_id: cfg.live});
+      if (gen !== generation) return;
+      twoWay = !!(cap && cap.two_way_audio);
+      status('connecting', '');
+      var cc = await call({type: 'camera/webrtc/get_client_config', entity_id: cfg.live});
+      if (gen !== generation) return;
+      var peer = new RTCPeerConnection((cc && cc.configuration) || {});
+      pc = peer;
+      peer.ontrack = function(evt) {
+        if (gen !== generation) return;
+        var stream = evt.streams && evt.streams[0];
+        if (stream) {
+          v.srcObject = stream;
+        } else {
+          if (!v.srcObject) v.srcObject = new MediaStream();
+          try { v.srcObject.addTrack(evt.track); } catch (e) {}
+        }
+        v.classList.add('on');
+        playVideo();
+      };
+      peer.onicecandidate = function(evt) {
+        if (gen !== generation || !evt.candidate) return;
+        var cand = evt.candidate.toJSON ? evt.candidate.toJSON() : {
+          candidate: evt.candidate.candidate, sdpMid: evt.candidate.sdpMid, sdpMLineIndex: evt.candidate.sdpMLineIndex
+        };
+        if (!sessionId) { pendingLocal.push(cand); return; }
+        send({id: uid(), type: 'camera/webrtc/candidate', entity_id: cfg.live, session_id: sessionId, candidate: cand});
+      };
+      peer.onconnectionstatechange = function() {
+        if (gen !== generation) return;
+        var st = peer.connectionState;
+        if (st === 'connected') {
+          status('live', '');
+          if (talkWanted) enableTalkTrack(gen);
+        } else if (st === 'failed' || st === 'disconnected' || st === 'closed') {
+          if (running) fail('Live connection lost');
+        }
+      };
+      var at = peer.addTransceiver('audio', {direction: 'sendrecv'});
+      audioSender = at.sender;
+      peer.addTransceiver('video', {direction: 'recvonly'});
+      var offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      if (gen !== generation) return;
+      subId = uid();
+      w.send(JSON.stringify({id: subId, type: 'camera/webrtc/offer', entity_id: cfg.live, offer: peer.localDescription.sdp}));
+    } catch (e) {
+      if (gen === generation) fail((e && e.message) || 'Live view failed');
+    }
+  }
+
+  async function handleSignal(ev, gen) {
+    if (gen !== generation || !ev || !pc) return;
+    try {
+      if (ev.type === 'session') {
+        sessionId = ev.session_id;
+        var local = pendingLocal.splice(0);
+        for (var i = 0; i < local.length; i++) {
+          send({id: uid(), type: 'camera/webrtc/candidate', entity_id: cfg.live, session_id: sessionId, candidate: local[i]});
+        }
+      } else if (ev.type === 'answer') {
+        if (!pc.remoteDescription && pc.signalingState !== 'closed') {
+          await pc.setRemoteDescription({type: 'answer', sdp: ev.answer});
+          var remote = pendingRemote.splice(0);
+          for (var j = 0; j < remote.length; j++) { try { await pc.addIceCandidate(remote[j]); } catch (e) {} }
+        }
+      } else if (ev.type === 'candidate') {
+        var cand = (ev.candidate.sdpMid != null || ev.candidate.sdpMLineIndex != null) ? ev.candidate : Object.assign({sdpMid: '0'}, ev.candidate);
+        if (pc.remoteDescription) await pc.addIceCandidate(cand);
+        else pendingRemote.push(cand);
+      } else if (ev.type === 'error') {
+        fail(ev.message || ev.code || 'Live view failed');
+      }
+    } catch (e) {
+      fail((e && e.message) || 'Live view failed');
+    }
+  }
+
+  async function ensureMic() {
+    if (localStream) return true;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Microphone access is not available');
+    var s = await navigator.mediaDevices.getUserMedia({
+      audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true},
+      video: false
+    });
+    localStream = s;
+    var t = s.getAudioTracks()[0];
+    if (t) t.enabled = false;
+    if (audioSender && t) await audioSender.replaceTrack(t);
+    return true;
+  }
+
+  async function enableTalkTrack(gen) {
+    try {
+      await ensureMic();
+      if (gen !== generation) return;
+      var t = localStream && localStream.getAudioTracks()[0];
+      if (t) {
+        if (audioSender) await audioSender.replaceTrack(t);
+        t.enabled = !!talkWanted;
+      }
+    } catch (e) {
+      status(pc && pc.connectionState === 'connected' ? 'live' : 'connecting', 'Microphone: ' + ((e && e.message) || 'not available'));
+    }
+  }
+
+  async function setTalk(on) {
+    talkWanted = !!on;
+    if (!on) {
+      if (localStream) localStream.getAudioTracks().forEach(function(t){ t.enabled = false; });
+      return;
+    }
+    try {
+      await ensureMic();
+      var t = localStream && localStream.getAudioTracks()[0];
+      if (t) {
+        if (audioSender) await audioSender.replaceTrack(t);
+        t.enabled = true;
+      }
+    } catch (e) {
+      status(pc && pc.connectionState === 'connected' ? 'live' : 'connecting', 'Microphone: ' + ((e && e.message) || 'not available'));
+    }
+  }
+
+  function setMuted(m) {
+    muted = !!m;
+    v.muted = muted;
+    if (!muted) v.play().catch(function(){});
+    status(pc && pc.connectionState === 'connected' ? 'live' : 'connecting', '');
+  }
+
+  window.EchoRing = {
+    start: start,
+    stop: function() { cleanup(true); },
+    setTalk: setTalk,
+    setMuted: setMuted,
+    destroy: function() { cleanup(false); }
+  };
+  status('idle', '');
+})();
+</script></body></html>

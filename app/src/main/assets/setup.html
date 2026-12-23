@@ -43,6 +43,18 @@
 <div class="row"><input id="lat" type="number" step="any" placeholder="Latitude"><input id="lon" type="number" step="any" placeholder="Longitude"></div>
 <button onclick="save('Saved')">Save</button>
 
+<h2>Ring View</h2>
+<p class="dim">Ring camera page and doorbell alert. Pick the Ring entities from your Home Assistant (the Ring integration live camera for live video, the ring-mqtt snapshot camera and ding entity). Nothing is stored in the app code.</p>
+<label>Live camera <select id="ringlive"></select></label>
+<label>Snapshot camera (optional) <select id="ringsnap"></select></label>
+<label>Take snapshot button (optional) <select id="ringbtn"></select></label>
+<label>Doorbell ding entity <select id="ringding"></select></label>
+<label>Last activity sensor (optional) <select id="ringact"></select></label>
+<label><input type="checkbox" id="ringtalk"> Two-way talk button (hold to talk; needs Settings &gt; System &gt; Labs &gt; Two-way audio in Home Assistant)</label>
+<label><input type="checkbox" id="ringpopup"> Show the full-screen door view when the doorbell rings</label>
+<label><input type="checkbox" id="ringannounce"> Say "Someone is at the front door" when the doorbell rings</label>
+<button onclick="save('Saved')">Save</button>
+
 <h2>Voice and music</h2>
 <label><input type="checkbox" id="voice"> Voice assistant: listen for the wake word and answer with Home Assistant Assist (the hardware mic switch always turns it off)</label>
 <label>Wake word <select id="ww"><option value="hey_jarvis">Hey Jarvis</option><option value="ok_nabu">Okay Nabu</option><option value="alexa">Alexa</option><option value="hey_mycroft">Hey Mycroft</option></select></label>
@@ -61,7 +73,7 @@
 <p id="msg" class="ok"></p>
 </div>
 <script>
-let code=sessionStorage.getItem('code')||'',cfg,ent={toggles:[],calendars:[]},apps=[],pageDefs=[],pageOrder=[],pageOn=new Set();
+let code=sessionStorage.getItem('code')||'',cfg,ent={toggles:[],calendars:[],cameras:[],buttons:[],doorbells:[],activities:[]},apps=[],pageDefs=[],pageOrder=[],pageOn=new Set();
 const $=id=>document.getElementById(id);
 async function api(p,body){const r=await fetch(p,{method:body?'POST':'GET',headers:{'X-Setup-Code':code},body:body?JSON.stringify(body):undefined});
  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.status);return j}
@@ -75,10 +87,14 @@ async function load(){
  pageOn=new Set(on||pageDefs.map(p=>p.id));
  renderPages();
  $('unit').value=cfg.tempF?'F':'C';$('lat').value=cfg.lat??'';$('lon').value=cfg.lon??'';$('closeapps').checked=cfg.closeOtherApps;$('voice').checked=!!cfg.voiceAssist;$('ww').value=cfg.wakeWord||'hey_jarvis';$('wth').value=String(cfg.wakeWordThreshold??0.5);if(!$('wth').value)$('wth').value='0.5';$('sendspin').checked=cfg.sendspin!==false;$('followup').checked=!!cfg.followUp;$('yield').checked=cfg.yieldToOthers!==false;$('gain').value=String(cfg.micGain||4);if(!$('gain').value)$('gain').value='4';$('spname').value=cfg.speakerName||'';
+ $('ringtalk').checked=cfg.ringTalk!==false;$('ringpopup').checked=cfg.ringDoorbellPopup!==false;$('ringannounce').checked=cfg.ringDoorbellAnnounce!==false;
+ renderRing();
  renderTiles();
  api('/api/apps').then(a=>{apps=a;$('apps').innerHTML=a.map(x=>`<label><input type=checkbox data-a="${x.pkg}" ${cfg.hiddenApps.includes(x.pkg)?'checked':''}> ${esc(x.label)}</label>`).join('')});
- if(j.ha.connected)api('/api/ha/entities').then(e=>{ent=e;renderEnt();renderCals()}).catch(()=>{});
+ if(j.ha.connected)api('/api/ha/entities').then(e=>{ent=e;renderEnt();renderCals();renderRing()}).catch(()=>{});
 }
+function fillSel(id,list,val){const s=$(id);s.innerHTML='<option value="">— none —</option>'+(list||[]).map(e=>`<option value="${esc(e.id)}">${esc(e.name)} (${esc(e.id)})</option>`).join('');if(val&&!(list||[]).some(e=>e.id==val))s.innerHTML+=`<option value="${esc(val)}">${esc(val)}</option>`;s.value=val||''}
+function renderRing(){fillSel('ringlive',ent.cameras,cfg.ringLiveEntity);fillSel('ringsnap',ent.cameras,cfg.ringSnapshotEntity);fillSel('ringbtn',ent.buttons,cfg.ringSnapshotButton);fillSel('ringding',ent.doorbells,cfg.ringDingEntity);fillSel('ringact',ent.activities,cfg.ringLastActivityEntity)}
 function renderPages(){$('pages').innerHTML=pageOrder.map((id,i)=>{const p=pageDefs.find(x=>x.id==id),locked=id=='browser';return `<div class=row><label style="flex:1"><input type=checkbox data-p="${p.id}" ${pageOn.has(p.id)?'checked':''} onchange="setPage('${p.id}',this.checked)"> ${p.label}</label>${locked?'<span class=dim>always last</span>':`<button class=sec onclick="mvPage(${i},-1)">↑</button><button class=sec onclick="mvPage(${i},1)">↓</button>`}</div>`}).join('')}
 function setPage(id,on){on?pageOn.add(id):pageOn.delete(id)}
 function mvPage(i,d){const j=i+d;if(j<0||j>=pageOrder.length||pageOrder[j]=='browser')return;[pageOrder[i],pageOrder[j]]=[pageOrder[j],pageOrder[i]];renderPages()}
@@ -87,6 +103,8 @@ function collect(){
  cfg.pages=pageOrder.filter(id=>pageOn.has(id));cfg.pageOrder=pageOrder.slice();
  if(document.querySelector('[data-c]'))cfg.calendars=[...document.querySelectorAll('[data-c]')].filter(c=>c.checked).map(c=>c.dataset.c);
  cfg.tempF=$('unit').value=='F';cfg.lat=$('lat').value===''?null:+$('lat').value;cfg.lon=$('lon').value===''?null:+$('lon').value;
+ cfg.ringLiveEntity=$('ringlive').value;cfg.ringSnapshotEntity=$('ringsnap').value;cfg.ringSnapshotButton=$('ringbtn').value;cfg.ringDingEntity=$('ringding').value;cfg.ringLastActivityEntity=$('ringact').value;
+ cfg.ringTalk=$('ringtalk').checked;cfg.ringDoorbellPopup=$('ringpopup').checked;cfg.ringDoorbellAnnounce=$('ringannounce').checked;
  cfg.closeOtherApps=$('closeapps').checked;cfg.voiceAssist=$('voice').checked;cfg.wakeWord=$('ww').value;cfg.wakeWordThreshold=+$('wth').value;cfg.sendspin=$('sendspin').checked;cfg.followUp=$('followup').checked;cfg.yieldToOthers=$('yield').checked;cfg.micGain=+$('gain').value;cfg.speakerName=$('spname').value.trim();
  if(apps.length)cfg.hiddenApps=[...document.querySelectorAll('[data-a]')].filter(c=>c.checked).map(c=>c.dataset.a);
 }

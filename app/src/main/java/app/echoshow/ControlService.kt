@@ -181,6 +181,7 @@ class ControlService : Service() {
                 .put("ringing", RingService.ringing.value?.text ?: JSONObject.NULL)
         }
         "/stop" -> { RingService.send(this, RingService.ACTION_STOP); 200 to JSONObject().put("ok", true) }
+        "/doorbell" -> { Doorbell.trigger(this); 200 to JSONObject().put("ok", true) }
         else -> 404 to JSONObject().put("error", "not found")
     }
 

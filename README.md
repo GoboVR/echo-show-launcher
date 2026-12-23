@@ -22,11 +22,12 @@ A small, light launcher for an Echo Show 5 (960x480, 32-bit ARM, about 1 GB RAM)
 2. **Weather**: current conditions, the next 24 hours and 5 days from Open-Meteo (no API key), for your Home Assistant home location or coordinates you enter.
 3. **Calendar** (needs Home Assistant): today and the next days from the Home Assistant calendars you choose.
 4. **Controls** (needs Home Assistant): big tiles for the lights, switches, scenes and scripts you choose (tap to toggle or run, long-press a light for brightness).
-5. **Timers and alarms**: quick timers (1/5/10/15/30 min or custom) and repeating alarms, set by touch. They ring with a looping sound and a full-screen Stop/Snooze screen, and survive reboots.
-6. **Scores** (needs Home Assistant): a card for every [ESPN Team Tracker](https://github.com/vasqued2/ha-teamtracker) sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.
-7. **Calculator**: a large-key calculator with brackets, and the running result shown before you press `=`.
-8. **Apps**: every launchable app on the device, except the ones you hide.
-9. **Browser**: a small WebView browser with domain-level ad blocking (a bundled blocklist plus hiding of common empty ad slots). Pressing X asks whether to keep the tab (more RAM) or discard it.
+5. **Ring View** (needs Home Assistant): the live door camera (Home Assistant Ring integration live camera over WebRTC, like the Ring View dashboard card), a snapshot image, mute and a New snapshot button. Hold **Talk** for two-way audio (needs Home Assistant Labs → Two-way audio). When the Ring doorbell rings, a full-screen door view opens and the Show can say "Someone is at the front door".
+6. **Timers and alarms**: quick timers (1/5/10/15/30 min or custom) and repeating alarms, set by touch. They ring with a looping sound and a full-screen Stop/Snooze screen, and survive reboots.
+7. **Scores** (needs Home Assistant): a card for every [ESPN Team Tracker](https://github.com/vasqued2/ha-teamtracker) sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.
+8. **Calculator**: a large-key calculator with brackets, and the running result shown before you press `=`.
+9. **Apps**: every launchable app on the device, except the ones you hide.
+10. **Browser**: a small WebView browser with domain-level ad blocking (a bundled blocklist plus hiding of common empty ad slots). Pressing X asks whether to keep the tab (more RAM) or discard it.
 
 ## Setup
 
@@ -39,6 +40,7 @@ Nothing about your home is stored in the app's code: everything below is stored 
    - turn pages on or off and change their order (↑/↓ buttons; Home stays first and Browser stays last),
    - choose the **Controls** tiles from your Home Assistant lights, switches, scenes and scripts (names and emoji are editable),
    - choose which Home Assistant **calendars** to show,
+   - pick the **Ring View** entities: live camera, snapshot camera, take-snapshot button, doorbell ding entity and last activity sensor, and turn the doorbell popup, spoken announcement and two-way talk on or off,
    - set weather units and an optional manual location,
    - hide apps from the Apps page.
 
@@ -58,6 +60,38 @@ Ready-made voice automations for timers, alarms (with labels), cancelling alarms
 
 The clock screen has four quick buttons: **Ask** (listen now, no wake word), **Type** (an on-screen keyboard for typed commands, answered by Home Assistant), **Recent** (the last five questions; tap "Ask again") and **Stop** (silence a ringing timer or alarm). A smaller example: `set a timer for {minutes} minutes` fires event `echoshow_timer` with `seconds: "{{ trigger.slots.minutes|int * 60 }}"`.
 
+### Ring View and doorbell
+
+The Ring View page copies what the Ring View dashboard card does, using the Ring entities you pick in the setup page:
+
+- **Live view**: the Home Assistant **Ring integration live view camera** (for example `camera.<door>_live_view`). That camera is **WebRTC only**: Home Assistant reports no HLS stream for it (`camera/stream` answers "does not support streaming"), so ExoPlayer or a plain video view cannot play it. The page plays it in a WebView with the same Home Assistant WebRTC offer flow as the dashboard card (`camera/webrtc/get_client_config`, `camera/webrtc/offer`, `camera/webrtc/candidate`). The page connects only from the local device, and the token is passed from the app, not written to a file. Leaving the page stops the live session (Ring battery).
+- **Snapshot**: the ring-mqtt snapshot camera (`camera.<door>_snapshot`) is shown behind the video until live starts, and as the fallback if live fails. **New snapshot** presses the take-snapshot button (or asks Home Assistant to update the snapshot camera) and loads a new image.
+- **Two-way audio**: hold **Talk**. The live view offers a full-duplex audio path; the ring-view dashboard does the same. Home Assistant only reports two-way audio when **Settings → System → Labs → Two-way audio** is turned on. Without it the Talk button still sends a microphone offer, but talking is not guaranteed.
+- **Mute** mutes the live sound; **Last activity** uses the Ring last activity sensor.
+
+**Doorbell alert**: the app already listens on the Home Assistant WebSocket. When the ding entity you chose changes (`binary_sensor` turns `on`, or the `event` entity gets a new state), it starts a foreground alert: a full-screen door image (snapshot camera, refreshed), a **Talk** button (opens the Ring View page and starts live) and **Dismiss**. If the screen is off, the alert wakes it (`turnScreenOn` plus a full-screen-intent notification). The Show also says "Someone is at the front door" through Android text-to-speech; if no speech engine works it plays the default notification sound. The alert closes after 45 seconds or when dismissed. Two config switches control the screen and the announcement.
+
+You can also trigger the alert without the entity listener:
+
+- `GET http://<echo-ip>:8929/doorbell` (the same no-password LAN server as timers),
+- or fire the Home Assistant event `echoshow_doorbell`; the app listens for it. Example automation (fires the event through the app's HTTP server instead):
+
+```yaml
+# configuration.yaml
+rest_command:
+  echoshow_doorbell:
+    url: http://<echo-ip>:8929/doorbell
+
+# automations.yaml
+alias: Echo Show doorbell alert
+trigger:
+  - trigger: state
+    entity_id: binary_sensor.front_door_camera_ding
+    to: "on"
+action:
+  - action: rest_command.echoshow_doorbell
+```
+
 ### Timer/alarm HTTP API
 
 The app also runs a small HTTP server on port 8929 (no password: anyone on your LAN can use it, so never expose it to the internet):
@@ -68,6 +102,7 @@ GET /timer/cancel?id=<id>|all
 GET /alarm?time=07:30&days=weekdays&label=work   (days: mon,tue,... / weekdays / weekends / daily; omit for once)
 GET /alarm/delete?id=<id>      GET /alarm/enable?id=<id>&on=false
 GET /status                    GET /stop   (silence a ringing alarm)
+GET /doorbell   (show the door view and announce the doorbell)
 ```
 
 ## Voice assistant, music speaker and games

@@ -37,6 +37,17 @@ data class AppConfig(
     val followUp: Boolean = false,
     /** Stay quiet when another Assist satellite (for example an EchoMuse Echo Dot) heard the same wake word. */
     val yieldToOthers: Boolean = true,
+    // Ring View (all entity ids are set on the device only; see the setup page).
+    val ringLiveEntity: String = "",
+    val ringSnapshotEntity: String = "",
+    val ringSnapshotButton: String = "",
+    val ringDingEntity: String = "",
+    val ringLastActivityEntity: String = "",
+    val ringTalk: Boolean = true,
+    /** Show a full-screen door view when the doorbell rings. */
+    val ringDoorbellPopup: Boolean = true,
+    /** Say "Someone is at the front door" when the doorbell rings. */
+    val ringDoorbellAnnounce: Boolean = true,
 )
 
 /** Stock system apps that are rarely useful on a Show (hidden from the Apps page, not uninstalled). */
@@ -49,6 +60,7 @@ enum class Page(val id: String, val label: String) {
     // Default order: the pages people look at most come right after the clock.
     HOME("home", "Home (clock)"), WEATHER("weather", "Weather"),
     CALENDAR("calendar", "Calendar (needs Home Assistant)"), CONTROLS("controls", "Controls (needs Home Assistant)"),
+    RING("ring", "Ring View (needs Home Assistant)"),
     TIMERS("timers", "Timers & alarms"), SCORES("scores", "Sports scores (needs Home Assistant)"), CALC("calc", "Calculator"),
     APPS("apps", "Apps"),
     // BROWSER comes last: the browser page turns swiping off, so a page after it is out of reach.
@@ -59,7 +71,7 @@ enum class Page(val id: String, val label: String) {
 fun pagesFor(c: AppConfig, haConfigured: Boolean): List<Page> {
     val enabled = Page.values().filter { p ->
         p == Page.HOME || ((c.pages == null || p.id in c.pages) && when (p) {
-            Page.SCORES, Page.CALENDAR, Page.CONTROLS -> haConfigured
+            Page.SCORES, Page.CALENDAR, Page.CONTROLS, Page.RING -> haConfigured
             Page.WEATHER -> haConfigured || c.lat != null
             else -> true
         })
@@ -109,6 +121,10 @@ object ConfigStore {
         .put("sendspin", c.sendspin).put("speakerName", c.speakerName).put("sendspinDelayMs", c.sendspinDelayMs)
         .put("voiceAssist", c.voiceAssist).put("wakeWord", c.wakeWord).put("wakeWordThreshold", c.wakeWordThreshold.toDouble()).put("micGain", c.micGain).put("followUp", c.followUp)
         .put("yieldToOthers", c.yieldToOthers)
+        .put("ringLiveEntity", c.ringLiveEntity).put("ringSnapshotEntity", c.ringSnapshotEntity)
+        .put("ringSnapshotButton", c.ringSnapshotButton).put("ringDingEntity", c.ringDingEntity)
+        .put("ringLastActivityEntity", c.ringLastActivityEntity)
+        .put("ringTalk", c.ringTalk).put("ringDoorbellPopup", c.ringDoorbellPopup).put("ringDoorbellAnnounce", c.ringDoorbellAnnounce)
 
     fun fromJson(j: JSONObject): AppConfig {
         fun strs(a: JSONArray?) = a?.let { (0 until it.length()).map { i -> it.getString(i) } }
@@ -131,6 +147,14 @@ object ConfigStore {
             micGain = j.optInt("micGain", 4),
             followUp = j.optBoolean("followUp", false),
             yieldToOthers = j.optBoolean("yieldToOthers", true),
+            ringLiveEntity = j.optString("ringLiveEntity", ""),
+            ringSnapshotEntity = j.optString("ringSnapshotEntity", ""),
+            ringSnapshotButton = j.optString("ringSnapshotButton", ""),
+            ringDingEntity = j.optString("ringDingEntity", ""),
+            ringLastActivityEntity = j.optString("ringLastActivityEntity", ""),
+            ringTalk = j.optBoolean("ringTalk", true),
+            ringDoorbellPopup = j.optBoolean("ringDoorbellPopup", true),
+            ringDoorbellAnnounce = j.optBoolean("ringDoorbellAnnounce", true),
         )
     }
 }

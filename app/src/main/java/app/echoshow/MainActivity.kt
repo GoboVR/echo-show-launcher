@@ -82,9 +82,11 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
     private val homeSignal = mutableIntStateOf(0)
     private val resumeCount = mutableIntStateOf(0)
+    private val ringSignal = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra("open_ring", false) == true) { ringSignal.intValue++; intent.removeExtra("open_ring") }
         DiskCache.init(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -99,7 +101,7 @@ class MainActivity : ComponentActivity() {
         val ambient = AmbientLight(this).flow
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                EchoApp(this, settings, ambient, homeSignal, resumeCount)
+                EchoApp(this, settings, ambient, homeSignal, resumeCount, ringSignal)
             }
         }
     }
@@ -158,7 +160,12 @@ class MainActivity : ComponentActivity() {
     /** Home button pressed while we are already the foreground launcher: go back to the clock. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        homeSignal.intValue++
+        if (intent.getBooleanExtra("open_ring", false)) {
+            intent.removeExtra("open_ring")
+            ringSignal.intValue++
+        } else {
+            homeSignal.intValue++
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -187,6 +194,7 @@ private fun EchoApp(
     ambientFlow: Flow<Ambient>,
     homeSignal: State<Int>,
     resumeCount: State<Int>,
+    ringSignal: State<Int>,
 ) {
     val ambient by ambientFlow.collectAsState(initial = Ambient.Default)
     // Parse the video lists off the main thread so the first frame shows right away.
@@ -274,6 +282,12 @@ private fun EchoApp(
         }
     }
     LaunchedEffect(homeSignal.value) { if (homeSignal.value > 0) jump(0) }
+    LaunchedEffect(ringSignal.value) {
+        if (ringSignal.value > 0) {
+            val i = pages.indexOf(Page.RING)
+            if (i >= 0) jump(i)
+        }
+    }
     // Always enabled: as the home app, letting back finish the activity just relaunches it (looks like a restart).
     BackHandler(enabled = true) {
         if (showSettings) { showSettings = false; return@BackHandler }
@@ -323,6 +337,7 @@ private fun EchoApp(
                 Page.WEATHER -> WeatherPanel(active = active)
                 Page.CALENDAR -> CalendarPanel(active = active)
                 Page.CONTROLS -> ControlsPanel(active = active)
+                Page.RING -> RingViewPanel(active = active)
                 Page.APPS -> AppsPanel(refreshKey = resumeCount.value)
                 Page.BROWSER -> BrowserPanel(
                     active = active,

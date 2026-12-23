@@ -71,6 +71,17 @@
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|smallestScreenSize" />
         <service android:name=".RingService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <!-- Doorbell alert: full-screen door view and spoken announcement when the Ring doorbell rings. -->
+        <activity
+            android:name=".DoorbellActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|smallestScreenSize" />
+        <service android:name=".DoorbellService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <service android:name=".ControlService" android:exported="false" />
         <receiver android:name=".AlarmReceiver" android:exported="false" />
         <receiver android:name=".BootReceiver" android:exported="true">

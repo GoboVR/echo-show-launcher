@@ -1,0 +1,19 @@
+# Echo Show doorbell alert from Home Assistant.
+#
+# You usually do not need this: the app listens to the ding entity set on its setup page
+# (a binary_sensor turning on, or an event entity changing) and opens the door view by itself.
+# Use this if you want a different trigger or a second alert path through the app's LAN server.
+
+# configuration.yaml
+rest_command:
+  echoshow_doorbell:
+    url: http://<echo-ip>:8929/doorbell
+
+# automations.yaml
+alias: Echo Show doorbell alert
+trigger:
+  - trigger: state
+    entity_id: binary_sensor.front_door_camera_ding
+    to: "on"
+action:
+  - action: rest_command.echoshow_doorbell
