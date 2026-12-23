@@ -10,6 +10,8 @@ import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -72,6 +74,11 @@ data class RingLiveStatus(
     val muted: Boolean = false,
 )
 
+/** Last snapshot seen in this app process, so the Ring page shows an image at once without a network request. */
+object RingSnapCache {
+    @Volatile var image: ImageBitmap? = null
+}
+
 /**
  * Controls the Ring live-view page in the local WebView. The page uses the same Home Assistant
  * WebRTC offer flow as the Ring View dashboard card (camera/webrtc/offer on the Ring live camera).
@@ -82,15 +89,15 @@ class RingVideoController {
     internal var pageReady = false
     internal var autoStart = true
 
-    fun start() = js("window.EchoRing&&EchoRing.start()")
-    fun stop() = js("window.EchoRing&&EchoRing.stop()")
-    fun setTalk(on: Boolean) = js("window.EchoRing&&EchoRing.setTalk($on)")
-    fun setMuted(on: Boolean) = js("window.EchoRing&&EchoRing.setMuted($on)")
+    fun start() = js("window.RingPlayer&&RingPlayer.start()")
+    fun stop() = js("window.RingPlayer&&RingPlayer.stop()")
+    fun setTalk(on: Boolean) = js("window.RingPlayer&&RingPlayer.setTalk($on)")
+    fun setMuted(on: Boolean) = js("window.RingPlayer&&RingPlayer.setMuted($on)")
     internal fun js(code: String) {
         runCatching { web?.evaluateJavascript(code, null) }
     }
     internal fun destroy() {
-        js("window.EchoRing&&EchoRing.destroy()")
+        js("window.RingPlayer&&RingPlayer.destroy()")
         runCatching { (web?.parent as? ViewGroup)?.removeView(web) }
         runCatching { web?.destroy() }
         web = null
@@ -99,13 +106,16 @@ class RingVideoController {
     }
 }
 
+private fun decodeSnap(bytes: ByteArray?): ImageBitmap? =
+    bytes?.let { b -> runCatching { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull() }
+
 @SuppressLint("SetJavaScriptEnabled")
 private fun makeRingWeb(ctx: Context, controller: RingVideoController): WebView {
     val web = WebView(ctx)
     web.setBackgroundColor(android.graphics.Color.TRANSPARENT)
     web.settings.apply {
         javaScriptEnabled = true
-        domStorageEnabled = true
+        domStorageEnabled = false
         mediaPlaybackRequiresUserGesture = false
         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         allowFileAccess = false
@@ -118,6 +128,10 @@ private fun makeRingWeb(ctx: Context, controller: RingVideoController): WebView 
             if (wantsAudio && granted) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
             else request.deny()
         }
+        override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+            android.util.Log.i("RingView", "${m.message()} (${m.sourceId()}:${m.lineNumber()})")
+            return false
+        }
     }
     web.webViewClient = object : WebViewClient() {
         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -126,6 +140,9 @@ private fun makeRingWeb(ctx: Context, controller: RingVideoController): WebView 
         override fun onPageFinished(view: WebView?, url: String?) {
             controller.pageReady = true
             if (controller.autoStart) controller.start()
+        }
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+            android.util.Log.w("RingView", "page error: ${error?.description}")
         }
     }
     web.addJavascriptInterface(object {
@@ -144,13 +161,13 @@ private fun makeRingWeb(ctx: Context, controller: RingVideoController): WebView 
                 )
             }
         }
-    }, "EchoRing")
+    }, "EchoRingNative")
     val html = ctx.assets.open("ringview.html").bufferedReader().use { it.readText() }
     web.loadDataWithBaseURL("http://127.0.0.1/", html, "text/html", "utf-8", null)
     return web
 }
 
-/** The live video layer. The WebView exists only while the page is active, so the Show frees its memory on leave. */
+/** The live video layer. The WebView exists only while connected, so opening the page stays light. */
 @Composable
 fun RingVideo(active: Boolean, controller: RingVideoController, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
@@ -182,83 +199,105 @@ private fun formatActivity(raw: String): String = runCatching {
     else t.format(DateTimeFormatter.ofPattern("MMM d, h:mm a"))
 }.getOrDefault("")
 
-/** Page: Ring View. Snapshot preview, live Ring view over Home Assistant WebRTC, hold-to-talk, mute and a new snapshot. */
+/**
+ * Page: Ring View. It stays light until "Connect to ring" is pressed: no WebView, no WebRTC offer,
+ * no stream and no polling. It shows the last snapshot if it has one; "Snapshot" loads a new one.
+ * When connectSignal changes from jarvis / Home Assistant, it connects live by itself.
+ */
 @Composable
-fun RingViewPanel(active: Boolean) {
+fun RingViewPanel(active: Boolean, connectSignal: Int = 0, onConnectHandled: () -> Unit = {}) {
     val ctx = LocalContext.current
     val cfg by ConfigStore.config.collectAsState()
     val controller = remember { RingVideoController() }
     val status by controller.status.collectAsState()
     val scope = rememberCoroutineScope()
-    var liveOn by remember { mutableStateOf(true) }
+    var connected by remember { mutableStateOf(false) }
     var talkPressed by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(false) }
-    var snap by remember { mutableStateOf<ImageBitmap?>(null) }
-    var refreshKey by remember { mutableIntStateOf(0) }
+    var snap by remember { mutableStateOf(RingSnapCache.image) }
     var activityText by remember { mutableStateOf("") }
 
     val snapEntity = cfg.ringSnapshotEntity.ifBlank { cfg.ringLiveEntity }
     val hasLive = cfg.ringLiveEntity.isNotBlank()
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(active, cfg.ringTalk) {
-        if (active && cfg.ringTalk && ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+    fun askMic() {
+        if (cfg.ringTalk && ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             runCatching { permLauncher.launch(android.Manifest.permission.RECORD_AUDIO) }
         }
     }
 
-    // Snapshot preview and fallback image from the Ring snapshot camera (or the live camera's still).
-    LaunchedEffect(active, snapEntity, refreshKey) {
-        if (!active) return@LaunchedEffect
+    // Opened from jarvis / Home Assistant: connect live (same as tapping Connect to ring).
+    LaunchedEffect(active, connectSignal) {
+        if (active && connectSignal > 0 && hasLive) {
+            askMic()
+            controller.autoStart = true
+            connected = true
+            onConnectHandled()
+        }
+    }
+
+    // Update the fallback snapshot only while connected, and stop when live video is connected.
+    LaunchedEffect(active, connected, status.state, snapEntity) {
+        if (!active || !connected || status.state == "live" || snapEntity.isBlank()) return@LaunchedEffect
         while (true) {
             val bmp = withContext(Dispatchers.IO) {
-                HaClient.cameraSnapshot(snapEntity)?.let { b ->
-                    runCatching { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull()
-                }
+                decodeSnap(HaClient.cameraSnapshot(snapEntity))
             }
-            if (bmp != null) snap = bmp
+            if (bmp != null) {
+                snap = bmp
+                RingSnapCache.image = bmp
+            }
+            delay(5_000L)
+        }
+    }
+
+    // Last activity time: only while connected (the page stays light before that).
+    LaunchedEffect(active, connected, cfg.ringLastActivityEntity) {
+        if (!active || !connected || cfg.ringLastActivityEntity.isBlank()) return@LaunchedEffect
+        while (true) {
+            val raw = withContext(Dispatchers.IO) { HaClient.entityState(cfg.ringLastActivityEntity)?.optString("state") ?: "" }
+            activityText = formatActivity(raw)
             delay(15_000L)
         }
     }
-
-    // Last activity time from the Ring last activity sensor.
-    LaunchedEffect(active, cfg.ringLastActivityEntity) {
-        if (!active) return@LaunchedEffect
-        while (true) {
-            val e = cfg.ringLastActivityEntity
-            activityText = if (e.isBlank()) "" else {
-                val raw = withContext(Dispatchers.IO) { HaClient.entityState(e)?.optString("state") ?: "" }
-                formatActivity(raw)
-            }
-            delay(20_000L)
-        }
-    }
-
-    // Start or stop the live stream with the page and the Live switch (stops the Ring session and saves battery).
-    LaunchedEffect(active, liveOn, hasLive) {
-        if (!active) return@LaunchedEffect
-        controller.autoStart = liveOn && hasLive
-        if (liveOn && hasLive) {
-            if (controller.pageReady) controller.start()
-        } else {
-            controller.stop()
-        }
-    }
     LaunchedEffect(status.muted) { muted = status.muted }
+    LaunchedEffect(active) { if (!active) { connected = false; talkPressed = false } }
+
+    fun disconnect() {
+        connected = false
+        talkPressed = false
+        controller.stop()
+    }
+
+    fun loadSnapshot() {
+        if (snapEntity.isBlank()) return
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                if (cfg.ringSnapshotButton.isNotBlank()) HaClient.pressButton(cfg.ringSnapshotButton)
+                else HaClient.updateEntity(snapEntity)
+                delay(1200L)
+                decodeSnap(HaClient.cameraSnapshot(snapEntity))
+            }
+            if (bmp != null) {
+                snap = bmp
+                RingSnapCache.image = bmp
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0F13))) {
         snap?.let { Image(it, contentDescription = "Door camera", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        RingVideo(active = active, controller = controller, modifier = Modifier.fillMaxSize())
+        RingVideo(active = active && connected && hasLive, controller = controller, modifier = Modifier.fillMaxSize())
 
-        // Small live badge on the video.
-        val badge = when {
-            !hasLive -> null
-            !liveOn -> "Live off" to Color(0xFF6E7C8A)
-            status.state == "live" -> "● Live" to Color(0xFF4CAF50)
-            status.state == "error" -> (status.error ?: "Live failed") to Color(0xFFE57373)
-            else -> "Connecting…" to Color(0xFFFFB74D)
-        }
-        if (badge != null) {
+        // Small live badge on the video, only while connected.
+        if (connected && hasLive) {
+            val badge = when (status.state) {
+                "live" -> "● Live" to Color(0xFF4CAF50)
+                "error" -> (status.error ?: "Live failed") to Color(0xFFE57373)
+                "idle" -> "Connecting…" to Color(0xFFFFB74D)
+                else -> "Connecting…" to Color(0xFFFFB74D)
+            }
             Text(
                 badge.first, color = Color.White, fontSize = 13.sp,
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 12.dp)
@@ -268,30 +307,46 @@ fun RingViewPanel(active: Boolean) {
         }
 
         Column(
-            Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(232.dp)
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(236.dp)
                 .background(Color(0xCC101418)).padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("Ring View", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
             if (!hasLive) {
                 Text("Set the Ring camera in the setup page (long-press the clock for the address and code).",
                     color = Color(0xFF8A97A5), fontSize = 12.sp)
+                ControlButton("Snapshot", Color(0xFF26323E), Modifier.fillMaxWidth()) { loadSnapshot() }
+            } else if (!connected) {
+                Text("Live view is off. Nothing is streaming until you connect.",
+                    color = Color(0xFF8A97A5), fontSize = 12.sp)
+                ControlButton("Connect to ring", Color(0xFF2F6FA8), Modifier.fillMaxWidth().height(52.dp)) {
+                    askMic()
+                    controller.autoStart = true
+                    connected = true
+                }
+                ControlButton("Snapshot", Color(0xFF26323E), Modifier.fillMaxWidth()) { loadSnapshot() }
+                if (activityText.isNotBlank()) {
+                    Text("Last activity: $activityText", color = Color(0xFF8A97A5), fontSize = 12.sp)
+                } else {
+                    Text("The page uses no video, stream or polling before you connect.",
+                        color = Color(0xFF6E7C8A), fontSize = 11.sp)
+                }
             } else {
-                val st = when {
-                    !liveOn -> "Live view stopped"
-                    status.state == "live" -> "Live view connected"
-                    status.state == "error" -> status.error ?: "Live view failed"
+                val st = when (status.state) {
+                    "live" -> "Live view connected"
+                    "error" -> status.error ?: "Live view failed"
+                    "idle" -> "Starting live view…"
                     else -> "Connecting to live view…"
                 }
                 Text(st, color = if (status.state == "error") Color(0xFFFF8A80) else Color(0xFF9AD7A0), fontSize = 12.sp, maxLines = 3)
 
-                ControlButton(if (liveOn) "Stop live view" else "Start live view", Color(0xFF26323E), Modifier.fillMaxWidth()) {
-                    liveOn = !liveOn
+                if (status.state == "error") {
+                    ControlButton("Retry", Color(0xFF26323E), Modifier.fillMaxWidth()) { controller.start() }
                 }
 
                 if (cfg.ringTalk) {
                     Box(
-                        Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(10.dp))
+                        Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(10.dp))
                             .background(if (talkPressed) Color(0xFF2F6FA8) else Color(0xFF26323E))
                             .pointerInput(status.state) {
                                 detectTapGestures(
@@ -323,17 +378,10 @@ fun RingViewPanel(active: Boolean) {
                         muted = next
                         controller.setMuted(next)
                     }
-                    ControlButton("Snapshot", Color(0xFF26323E), Modifier.weight(1f)) {
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                if (cfg.ringSnapshotButton.isNotBlank()) HaClient.pressButton(cfg.ringSnapshotButton)
-                                else HaClient.updateEntity(snapEntity)
-                            }
-                            delay(1200L)
-                            refreshKey++
-                        }
-                    }
+                    ControlButton("Snapshot", Color(0xFF26323E), Modifier.weight(1f)) { loadSnapshot() }
                 }
+
+                ControlButton("Disconnect", Color(0xFF5A3A3A), Modifier.fillMaxWidth()) { disconnect() }
 
                 if (activityText.isNotBlank()) {
                     Text("Last activity: $activityText", color = Color(0xFF8A97A5), fontSize = 12.sp)

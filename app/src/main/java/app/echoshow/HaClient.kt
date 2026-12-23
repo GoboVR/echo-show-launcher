@@ -304,7 +304,8 @@ object HaClient {
                     "auth_ok" -> { authed = true; listOf("echoshow_timer", "echoshow_timer_cancel", "echoshow_alarm", "echoshow_stop", "echoshow_alarm_cancel").forEachIndexed { i, ev ->
                         webSocket.send(JSONObject().put("id", i + 1).put("type", "subscribe_events").put("event_type", ev).toString())
                     }; webSocket.send(JSONObject().put("id", 6).put("type", "subscribe_events").put("event_type", "state_changed").toString())
-                        webSocket.send(JSONObject().put("id", 7).put("type", "subscribe_events").put("event_type", "echoshow_doorbell").toString()) }
+                        webSocket.send(JSONObject().put("id", 7).put("type", "subscribe_events").put("event_type", "echoshow_doorbell").toString())
+                        webSocket.send(JSONObject().put("id", 8).put("type", "subscribe_events").put("event_type", "echoshow_page").toString()) }
                     "event" -> {
                         val cb = subs[m.optInt("id")]
                         if (cb != null) runCatching { cb(m.getJSONObject("event")) } else runCatching { handle(m.getJSONObject("event")) }
@@ -354,6 +355,10 @@ object HaClient {
             }
             "echoshow_stop" -> RingService.send(app, RingService.ACTION_STOP)
             "echoshow_doorbell" -> Doorbell.trigger(app)
+            "echoshow_page" -> {
+                val name = d.optString("page").ifBlank { d.optString("name") }
+                if (name.isNotBlank()) PageNav.open(app, name)
+            }
             "echoshow_alarm_cancel" -> Timekeeper.cancelAllAlarms()
         }
     }

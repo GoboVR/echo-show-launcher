@@ -14,9 +14,12 @@ video.on{opacity:1}
   var running = false, generation = 0, muted = false, talkWanted = false, twoWay = null;
   var waiters = {};
 
+  function log(msg) {
+    try { console.log('RingPlayer: ' + msg); } catch (e) {}
+  }
   function status(state, err) {
     var j = {state: state, error: err || '', twoWay: twoWay, muted: v.muted};
-    try { if (window.EchoRing && EchoRing.status) EchoRing.status(JSON.stringify(j)); } catch (e) {}
+    try { if (window.EchoRingNative && EchoRingNative.status) EchoRingNative.status(JSON.stringify(j)); } catch (e) {}
   }
   function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
   function uid() { return nextId++; }
@@ -28,6 +31,7 @@ video.on{opacity:1}
     });
   }
   function fail(msg) {
+    log('FAIL ' + msg);
     cleanup(false);
     status('error', msg || 'Live view failed');
   }
@@ -35,7 +39,7 @@ video.on{opacity:1}
     running = false;
     generation++;
     try { if (pc) pc.close(); } catch (e) {}
-    pc = null; audioSender = null; sessionId = null;
+    pc = null; audioSender = null; sessionId = null; subId = null;
     try { if (ws) ws.close(); } catch (e) {}
     ws = null; pendingLocal = []; pendingRemote = []; waiters = {};
     if (localStream) { localStream.getTracks().forEach(function(t){ try { t.stop(); } catch (e) {} }); localStream = null; }
@@ -60,21 +64,26 @@ video.on{opacity:1}
     var gen = ++generation;
     status('connecting', '');
     var c;
-    try { c = JSON.parse(EchoRing.config()); } catch (e) { return fail('No Home Assistant link'); }
+    try {
+      if (typeof RTCPeerConnection === 'undefined') return fail('This browser has no WebRTC support');
+      c = JSON.parse(EchoRingNative.config());
+    } catch (e) { return fail('No Home Assistant link'); }
     cfg = c;
     nextId = 10; subId = null; twoWay = null; sessionId = null;
     if (!cfg.live) return fail('No Ring live camera set in the setup page');
+    log('config loaded, live=' + cfg.live + ', ws=' + cfg.ws);
     muted = false; v.muted = false; talkWanted = false;
     var w;
     try { w = new WebSocket(cfg.ws); } catch (e) { return fail('Home Assistant address is not valid'); }
     ws = w;
+    w.onopen = function() { log('websocket open'); };
     w.onmessage = function(ev) {
       if (gen !== generation) return;
       var m;
       try { m = JSON.parse(ev.data); } catch (e) { return; }
-      if (m.type === 'auth_required') { w.send(JSON.stringify({type: 'auth', access_token: cfg.token})); return; }
+      if (m.type === 'auth_required') { log('auth required'); w.send(JSON.stringify({type: 'auth', access_token: cfg.token})); return; }
       if (m.type === 'auth_invalid') { fail('Home Assistant login failed'); return; }
-      if (m.type === 'auth_ok') { setup(w, gen); return; }
+      if (m.type === 'auth_ok') { log('auth ok'); setup(w, gen); return; }
       if (typeof m.id === 'number') {
         if (m.type === 'event' && m.id === subId) { handleSignal(m.event, gen); return; }
         var wt = waiters[m.id];
@@ -89,8 +98,8 @@ video.on{opacity:1}
         }
       }
     };
-    w.onerror = function() { if (gen === generation) fail('Home Assistant connection failed'); };
-    w.onclose = function() { if (gen === generation && running) fail('Home Assistant closed the connection'); };
+    w.onerror = function() { log('websocket error'); if (gen === generation) fail('Home Assistant connection failed'); };
+    w.onclose = function(e) { log('websocket closed ' + (e && e.code)); if (gen === generation && running) fail('Home Assistant closed the connection'); };
   }
 
   async function setup(w, gen) {
@@ -98,13 +107,16 @@ video.on{opacity:1}
       var cap = await call({type: 'camera/capabilities', entity_id: cfg.live});
       if (gen !== generation) return;
       twoWay = !!(cap && cap.two_way_audio);
+      log('capabilities: ' + JSON.stringify(cap));
       status('connecting', '');
       var cc = await call({type: 'camera/webrtc/get_client_config', entity_id: cfg.live});
       if (gen !== generation) return;
+      log('client config ok');
       var peer = new RTCPeerConnection((cc && cc.configuration) || {});
       pc = peer;
       peer.ontrack = function(evt) {
         if (gen !== generation) return;
+        log('track ' + evt.track.kind);
         var stream = evt.streams && evt.streams[0];
         if (stream) {
           v.srcObject = stream;
@@ -123,9 +135,14 @@ video.on{opacity:1}
         if (!sessionId) { pendingLocal.push(cand); return; }
         send({id: uid(), type: 'camera/webrtc/candidate', entity_id: cfg.live, session_id: sessionId, candidate: cand});
       };
+      peer.oniceconnectionstatechange = function() {
+        if (gen !== generation) return;
+        log('ice: ' + peer.iceConnectionState);
+      };
       peer.onconnectionstatechange = function() {
         if (gen !== generation) return;
         var st = peer.connectionState;
+        log('connection: ' + st);
         if (st === 'connected') {
           status('live', '');
           if (talkWanted) enableTalkTrack(gen);
@@ -139,6 +156,7 @@ video.on{opacity:1}
       var offer = await peer.createOffer();
       await peer.setLocalDescription(offer);
       if (gen !== generation) return;
+      log('sending offer, sdp length ' + peer.localDescription.sdp.length);
       subId = uid();
       w.send(JSON.stringify({id: subId, type: 'camera/webrtc/offer', entity_id: cfg.live, offer: peer.localDescription.sdp}));
     } catch (e) {
@@ -151,11 +169,13 @@ video.on{opacity:1}
     try {
       if (ev.type === 'session') {
         sessionId = ev.session_id;
+        log('session ' + sessionId);
         var local = pendingLocal.splice(0);
         for (var i = 0; i < local.length; i++) {
           send({id: uid(), type: 'camera/webrtc/candidate', entity_id: cfg.live, session_id: sessionId, candidate: local[i]});
         }
       } else if (ev.type === 'answer') {
+        log('answer received, sdp length ' + (ev.answer ? ev.answer.length : 0));
         if (!pc.remoteDescription && pc.signalingState !== 'closed') {
           await pc.setRemoteDescription({type: 'answer', sdp: ev.answer});
           var remote = pendingRemote.splice(0);
@@ -226,7 +246,7 @@ video.on{opacity:1}
     status(pc && pc.connectionState === 'connected' ? 'live' : 'connecting', '');
   }
 
-  window.EchoRing = {
+  window.RingPlayer = {
     start: start,
     stop: function() { cleanup(true); },
     setTalk: setTalk,

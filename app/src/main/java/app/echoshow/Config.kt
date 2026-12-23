@@ -1,6 +1,7 @@
 package app.echoshow
 
 import android.content.Context
+import android.content.Intent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -83,6 +84,28 @@ fun pagesFor(c: AppConfig, haConfigured: Boolean): List<Page> {
             Page.BROWSER -> Int.MAX_VALUE
             else -> order.indexOf(p.id).let { if (it >= 0) it else 1000 + Page.values().indexOf(p) }
         }
+    }
+}
+
+/** Opens a named page of the app from the Internet (HTTP server) or Home Assistant (echoshow_page event). */
+object PageNav {
+    fun find(name: String): Page? {
+        val n = name.trim().lowercase()
+        if (n.isEmpty()) return null
+        return Page.values().firstOrNull {
+            it.id == n || it.label.lowercase() == n || it.label.substringBefore(" (").lowercase() == n
+        }
+    }
+
+    /** Bring the launcher up on [name]; Ring View starts its live connection when opened this way. */
+    fun open(ctx: Context, name: String): Page? {
+        val p = find(name) ?: return null
+        val i = Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra("open_page", p.id)
+        if (p == Page.RING) i.putExtra("start_ring", true)
+        runCatching { ctx.startActivity(i) }
+        return p
     }
 }
 

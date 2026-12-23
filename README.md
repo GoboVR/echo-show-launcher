@@ -22,7 +22,7 @@ A small, light launcher for an Echo Show 5 (960x480, 32-bit ARM, about 1 GB RAM)
 2. **Weather**: current conditions, the next 24 hours and 5 days from Open-Meteo (no API key), for your Home Assistant home location or coordinates you enter.
 3. **Calendar** (needs Home Assistant): today and the next days from the Home Assistant calendars you choose.
 4. **Controls** (needs Home Assistant): big tiles for the lights, switches, scenes and scripts you choose (tap to toggle or run, long-press a light for brightness).
-5. **Ring View** (needs Home Assistant): the live door camera (Home Assistant Ring integration live camera over WebRTC, like the Ring View dashboard card), a snapshot image, mute and a New snapshot button. Hold **Talk** for two-way audio (needs Home Assistant Labs → Two-way audio). When the Ring doorbell rings, a full-screen door view opens and the Show can say "Someone is at the front door".
+5. **Ring View** (needs Home Assistant): shows the last snapshot (or loads one with **Snapshot**) and stays light until you tap **Connect to ring**. Then it plays the live door camera (Home Assistant Ring integration live camera over WebRTC, like the Ring View dashboard card), with mute, hold **Talk** for two-way audio (needs Home Assistant Labs → Two-way audio) and **Disconnect**. While connecting or when live fails, the snapshot refreshes every 5 seconds. When the Ring doorbell rings, a full-screen door view opens and the Show can say "Someone is at the front door".
 6. **Timers and alarms**: quick timers (1/5/10/15/30 min or custom) and repeating alarms, set by touch. They ring with a looping sound and a full-screen Stop/Snooze screen, and survive reboots.
 7. **Scores** (needs Home Assistant): a card for every [ESPN Team Tracker](https://github.com/vasqued2/ha-teamtracker) sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.
 8. **Calculator**: a large-key calculator with brackets, and the running result shown before you press `=`.
@@ -62,10 +62,10 @@ The clock screen has four quick buttons: **Ask** (listen now, no wake word), **T
 
 ### Ring View and doorbell
 
-The Ring View page copies what the Ring View dashboard card does, using the Ring entities you pick in the setup page:
+The Ring View page copies what the Ring View dashboard card does, using the Ring entities you pick in the setup page. Opening the page starts nothing: no WebView, no live connection, no Ring request. It shows the last snapshot if the app has one, and **Snapshot** loads a new one. Tap **Connect to ring** to start live view; **Disconnect** stops it and frees the WebView. Opening the page from jarvis or Home Assistant (see [Open a page from jarvis](#open-a-page-from-jarvis)) connects live automatically.
 
 - **Live view**: the Home Assistant **Ring integration live view camera** (for example `camera.<door>_live_view`). That camera is **WebRTC only**: Home Assistant reports no HLS stream for it (`camera/stream` answers "does not support streaming"), so ExoPlayer or a plain video view cannot play it. The page plays it in a WebView with the same Home Assistant WebRTC offer flow as the dashboard card (`camera/webrtc/get_client_config`, `camera/webrtc/offer`, `camera/webrtc/candidate`). The page connects only from the local device, and the token is passed from the app, not written to a file. Leaving the page stops the live session (Ring battery).
-- **Snapshot**: the ring-mqtt snapshot camera (`camera.<door>_snapshot`) is shown behind the video until live starts, and as the fallback if live fails. **New snapshot** presses the take-snapshot button (or asks Home Assistant to update the snapshot camera) and loads a new image.
+- **Snapshot**: the ring-mqtt snapshot camera (`camera.<door>_snapshot`) is shown behind the video and as the fallback if live fails. **Snapshot** presses the take-snapshot button (or asks Home Assistant to update the snapshot camera) and loads a new image. While connected and not live, the snapshot refreshes every 5 seconds.
 - **Two-way audio**: hold **Talk**. The live view offers a full-duplex audio path; the ring-view dashboard does the same. Home Assistant only reports two-way audio when **Settings → System → Labs → Two-way audio** is turned on. Without it the Talk button still sends a microphone offer, but talking is not guaranteed.
 - **Mute** mutes the live sound; **Last activity** uses the Ring last activity sensor.
 
@@ -92,6 +92,21 @@ action:
   - action: rest_command.echoshow_doorbell
 ```
 
+### Open a page from jarvis
+
+Jarvis or Home Assistant can bring the Echo Show to any enabled page:
+
+- **HTTP** (the app's server on port 8929, no password): `GET http://<echo-ip>:8929/page?name=<page>`. Page ids: `home`, `weather`, `calendar`, `controls`, `ring`, `timers`, `scores`, `calc`, `apps`, `browser`. The full label or short label also works (for example `name=Ring%20View`). `GET /open?page=<page>` is the same.
+- **Home Assistant event**: fire event `echoshow_page` with `{"page": "ring"}` (or `"name"`). The app listens on its Home Assistant WebSocket.
+
+Opening `ring` from either way also presses **Connect to ring** (starts live view) and tries to get microphone permission for Talk.
+
+```bash
+# from jarvis
+curl 'http://<echo-ip>:8929/page?name=ring'
+curl 'http://<echo-ip>:8929/page?name=weather'
+```
+
 ### Timer/alarm HTTP API
 
 The app also runs a small HTTP server on port 8929 (no password: anyone on your LAN can use it, so never expose it to the internet):
@@ -103,6 +118,7 @@ GET /alarm?time=07:30&days=weekdays&label=work   (days: mon,tue,... / weekdays /
 GET /alarm/delete?id=<id>      GET /alarm/enable?id=<id>&on=false
 GET /status                    GET /stop   (silence a ringing alarm)
 GET /doorbell   (show the door view and announce the doorbell)
+GET /page?name=ring   (open a page; ring also starts live view; /open?page=... is the same)
 ```
 
 ## Voice assistant, music speaker and games

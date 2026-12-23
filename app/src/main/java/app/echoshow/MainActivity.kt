@@ -83,10 +83,13 @@ class MainActivity : ComponentActivity() {
     private val homeSignal = mutableIntStateOf(0)
     private val resumeCount = mutableIntStateOf(0)
     private val ringSignal = mutableIntStateOf(0)
+    private val pageSignal = mutableIntStateOf(0)
+    private val pendingPage = mutableStateOf<String?>(null)
+    private val ringConnectSignal = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.getBooleanExtra("open_ring", false) == true) { ringSignal.intValue++; intent.removeExtra("open_ring") }
+        handleOpenIntent(intent)
         DiskCache.init(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -101,7 +104,7 @@ class MainActivity : ComponentActivity() {
         val ambient = AmbientLight(this).flow
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                EchoApp(this, settings, ambient, homeSignal, resumeCount, ringSignal)
+                EchoApp(this, settings, ambient, homeSignal, resumeCount, ringSignal, pageSignal, pendingPage, ringConnectSignal)
             }
         }
     }
@@ -160,12 +163,27 @@ class MainActivity : ComponentActivity() {
     /** Home button pressed while we are already the foreground launcher: go back to the clock. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("open_ring", false)) {
+        if (!handleOpenIntent(intent)) homeSignal.intValue++
+    }
+
+    /** Handles open_page (any page) and open_ring (doorbell Talk) intents; true when the intent was for a page. */
+    private fun handleOpenIntent(intent: Intent?): Boolean {
+        val page = intent?.getStringExtra("open_page")
+        if (page != null) {
+            pendingPage.value = page
+            pageSignal.intValue++
+            if (intent.getBooleanExtra("start_ring", false)) ringConnectSignal.intValue++
+            intent.removeExtra("open_page")
+            intent.removeExtra("start_ring")
+            return true
+        }
+        if (intent?.getBooleanExtra("open_ring", false) == true) {
             intent.removeExtra("open_ring")
             ringSignal.intValue++
-        } else {
-            homeSignal.intValue++
+            ringConnectSignal.intValue++
+            return true
         }
+        return false
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -195,6 +213,9 @@ private fun EchoApp(
     homeSignal: State<Int>,
     resumeCount: State<Int>,
     ringSignal: State<Int>,
+    pageSignal: State<Int>,
+    pendingPage: State<String?>,
+    ringConnectSignal: androidx.compose.runtime.MutableIntState,
 ) {
     val ambient by ambientFlow.collectAsState(initial = Ambient.Default)
     // Parse the video lists off the main thread so the first frame shows right away.
@@ -288,6 +309,15 @@ private fun EchoApp(
             if (i >= 0) jump(i)
         }
     }
+    LaunchedEffect(pageSignal.value) {
+        if (pageSignal.value > 0) {
+            val p = Page.values().firstOrNull { it.id == pendingPage.value }
+            if (p != null) {
+                val i = pages.indexOf(p)
+                if (i >= 0) jump(i)
+            }
+        }
+    }
     // Always enabled: as the home app, letting back finish the activity just relaunches it (looks like a restart).
     BackHandler(enabled = true) {
         if (showSettings) { showSettings = false; return@BackHandler }
@@ -337,7 +367,7 @@ private fun EchoApp(
                 Page.WEATHER -> WeatherPanel(active = active)
                 Page.CALENDAR -> CalendarPanel(active = active)
                 Page.CONTROLS -> ControlsPanel(active = active)
-                Page.RING -> RingViewPanel(active = active)
+                Page.RING -> RingViewPanel(active = active, connectSignal = ringConnectSignal.intValue, onConnectHandled = { ringConnectSignal.intValue = 0 })
                 Page.APPS -> AppsPanel(refreshKey = resumeCount.value)
                 Page.BROWSER -> BrowserPanel(
                     active = active,

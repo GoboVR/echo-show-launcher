@@ -182,6 +182,12 @@ class ControlService : Service() {
         }
         "/stop" -> { RingService.send(this, RingService.ACTION_STOP); 200 to JSONObject().put("ok", true) }
         "/doorbell" -> { Doorbell.trigger(this); 200 to JSONObject().put("ok", true) }
+        "/page", "/open" -> {
+            val name = q["name"] ?: q["page"] ?: q["id"] ?: error("name required (for example /page?name=ring)")
+            val p = PageNav.open(this, name)
+            if (p != null) 200 to JSONObject().put("ok", true).put("page", p.id).put("label", p.label)
+            else 404 to JSONObject().put("ok", false).put("error", "unknown page: $name")
+        }
         else -> 404 to JSONObject().put("error", "not found")
     }
 
