@@ -19,12 +19,12 @@ This program is free software under the GNU General Public License v3.0 (see [Li
 A small, light launcher for an Echo Show 5 (960x480, 32-bit ARM, about 1 GB RAM). Swipe left/right between pages. Only the pages that can work with your setup are shown, and you can switch any of them off:
 
 1. **Home**: muted looping aerial videos with a big clock, running timers (with time left) and the next alarm. A light sensor picks day/dusk/night; at night the screen can go black with a dim red clock. A red bar shows at the top while the hardware mic-mute switch is on. A long press on the clock opens the settings for the video (on or off, Apple or Amazon sources), the video at night, and the brightness (follow the room light, or one fixed level).
-2. **Timers and alarms**: quick timers (1/5/10/15/30 min or custom) and repeating alarms, set by touch. They ring with a looping sound and a full-screen Stop/Snooze screen, and survive reboots.
-3. **Calculator**: a large-key calculator with brackets, and the running result shown before you press `=`.
-4. **Scores** (needs Home Assistant): a card for every [ESPN Team Tracker](https://github.com/vasqued2/ha-teamtracker) sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.
-5. **Weather**: current conditions, the next 24 hours and 5 days from Open-Meteo (no API key), for your Home Assistant home location or coordinates you enter.
-6. **Calendar** (needs Home Assistant): today and the next days from the Home Assistant calendars you choose.
-7. **Controls** (needs Home Assistant): big tiles for the lights, switches, scenes and scripts you choose (tap to toggle or run, long-press a light for brightness).
+2. **Weather**: current conditions, the next 24 hours and 5 days from Open-Meteo (no API key), for your Home Assistant home location or coordinates you enter.
+3. **Calendar** (needs Home Assistant): today and the next days from the Home Assistant calendars you choose.
+4. **Controls** (needs Home Assistant): big tiles for the lights, switches, scenes and scripts you choose (tap to toggle or run, long-press a light for brightness).
+5. **Timers and alarms**: quick timers (1/5/10/15/30 min or custom) and repeating alarms, set by touch. They ring with a looping sound and a full-screen Stop/Snooze screen, and survive reboots.
+6. **Scores** (needs Home Assistant): a card for every [ESPN Team Tracker](https://github.com/vasqued2/ha-teamtracker) sensor in your Home Assistant (live score, clock, record, kickoff). New team sensors show up automatically.
+7. **Calculator**: a large-key calculator with brackets, and the running result shown before you press `=`.
 8. **Apps**: every launchable app on the device, except the ones you hide.
 9. **Browser**: a small WebView browser with domain-level ad blocking (a bundled blocklist plus hiding of common empty ad slots). Pressing X asks whether to keep the tab (more RAM) or discard it.
 
@@ -36,7 +36,7 @@ Nothing about your home is stored in the app's code: everything below is stored 
 2. On the Echo, long-press the clock screen. The dialog shows an address like `http://192.168.1.50:8929` and a 6-digit code.
 3. Open that address on a phone or computer on the same network and enter the code. The setup page lets you:
    - connect **Home Assistant** (its URL and a long-lived access token from your HA profile; the token is checked before it is saved),
-   - turn pages on or off,
+   - turn pages on or off and change their order (↑/↓ buttons; Home stays first and Browser stays last),
    - choose the **Controls** tiles from your Home Assistant lights, switches, scenes and scripts (names and emoji are editable),
    - choose which Home Assistant **calendars** to show,
    - set weather units and an optional manual location,

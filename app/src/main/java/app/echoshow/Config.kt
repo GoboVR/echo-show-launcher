@@ -14,6 +14,8 @@ data class TileCfg(val entity: String, val label: String, val emoji: String)
 data class AppConfig(
     /** Enabled page ids; null = all that can work. */
     val pages: List<String>? = null,
+    /** Page ids in the order chosen on the setup page; null = default order. */
+    val pageOrder: List<String>? = null,
     val tiles: List<TileCfg> = emptyList(),
     /** Home Assistant calendar entity ids to show. */
     val calendars: List<String> = emptyList(),
@@ -44,20 +46,32 @@ val DEFAULT_HIDDEN_APPS = setOf(
 )
 
 enum class Page(val id: String, val label: String) {
-    HOME("home", "Home (clock)"), TIMERS("timers", "Timers & alarms"), CALC("calc", "Calculator"), SCORES("scores", "Sports scores (needs Home Assistant)"),
-    WEATHER("weather", "Weather"), CALENDAR("calendar", "Calendar (needs Home Assistant)"),
+    // Default order: the pages people look at most come right after the clock.
+    HOME("home", "Home (clock)"), WEATHER("weather", "Weather"),
+    CALENDAR("calendar", "Calendar (needs Home Assistant)"), CONTROLS("controls", "Controls (needs Home Assistant)"),
+    TIMERS("timers", "Timers & alarms"), SCORES("scores", "Sports scores (needs Home Assistant)"), CALC("calc", "Calculator"),
+    APPS("apps", "Apps"),
     // BROWSER comes last: the browser page turns swiping off, so a page after it is out of reach.
-    CONTROLS("controls", "Controls (needs Home Assistant)"), APPS("apps", "Apps"),
     BROWSER("browser", "Browser"),
 }
 
-/** Pages that are enabled and can actually work with the current setup. */
-fun pagesFor(c: AppConfig, haConfigured: Boolean): List<Page> = Page.values().filter { p ->
-    p == Page.HOME || ((c.pages == null || p.id in c.pages) && when (p) {
-        Page.SCORES, Page.CALENDAR, Page.CONTROLS -> haConfigured
-        Page.WEATHER -> haConfigured || c.lat != null
-        else -> true
-    })
+/** Pages that are enabled and can actually work with the current setup, in the user's order (Home first, Browser last). */
+fun pagesFor(c: AppConfig, haConfigured: Boolean): List<Page> {
+    val enabled = Page.values().filter { p ->
+        p == Page.HOME || ((c.pages == null || p.id in c.pages) && when (p) {
+            Page.SCORES, Page.CALENDAR, Page.CONTROLS -> haConfigured
+            Page.WEATHER -> haConfigured || c.lat != null
+            else -> true
+        })
+    }
+    val order = c.pageOrder.orEmpty()
+    return enabled.sortedBy { p ->
+        when (p) {
+            Page.HOME -> -1
+            Page.BROWSER -> Int.MAX_VALUE
+            else -> order.indexOf(p.id).let { if (it >= 0) it else 1000 + Page.values().indexOf(p) }
+        }
+    }
 }
 
 object ConfigStore {
@@ -85,6 +99,7 @@ object ConfigStore {
 
     fun toJson(c: AppConfig): JSONObject = JSONObject()
         .put("pages", c.pages?.let { JSONArray(it) } ?: JSONObject.NULL)
+        .put("pageOrder", c.pageOrder?.let { JSONArray(it) } ?: JSONObject.NULL)
         .put("tiles", JSONArray().also { a -> c.tiles.forEach { a.put(JSONObject().put("entity", it.entity).put("label", it.label).put("emoji", it.emoji)) } })
         .put("calendars", JSONArray(c.calendars))
         .put("tempF", c.tempF)
@@ -99,6 +114,7 @@ object ConfigStore {
         fun strs(a: JSONArray?) = a?.let { (0 until it.length()).map { i -> it.getString(i) } }
         return AppConfig(
             pages = if (j.isNull("pages")) null else strs(j.optJSONArray("pages")),
+            pageOrder = if (j.isNull("pageOrder")) null else strs(j.optJSONArray("pageOrder")),
             tiles = j.optJSONArray("tiles")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.map { TileCfg(it.getString("entity"), it.optString("label"), it.optString("emoji", "▫️")) } } ?: emptyList(),
             calendars = strs(j.optJSONArray("calendars")) ?: emptyList(),
             tempF = j.optBoolean("tempF", Locale.getDefault().country == "US"),

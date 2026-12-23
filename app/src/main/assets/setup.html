@@ -25,6 +25,7 @@
 <button onclick="saveHa()">Test &amp; save</button> <span id="hastatus" class="dim"></span>
 
 <h2>Pages</h2>
+<p class="dim">Tick the pages you want and use the arrows to change their order (Home is always first, Browser always last).</p>
 <div id="pages"></div><button onclick="save('Saved')">Save</button>
 
 <h2>Controls</h2>
@@ -60,7 +61,7 @@
 <p id="msg" class="ok"></p>
 </div>
 <script>
-let code=sessionStorage.getItem('code')||'',cfg,ent={toggles:[],calendars:[]},apps=[];
+let code=sessionStorage.getItem('code')||'',cfg,ent={toggles:[],calendars:[]},apps=[],pageDefs=[],pageOrder=[],pageOn=new Set();
 const $=id=>document.getElementById(id);
 async function api(p,body){const r=await fetch(p,{method:body?'POST':'GET',headers:{'X-Setup-Code':code},body:body?JSON.stringify(body):undefined});
  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.status);return j}
@@ -68,15 +69,22 @@ async function login(){code=$('code').value.trim();try{await load();sessionStora
 async function load(){
  const j=await api('/api/config');cfg=j.config;$('login').hidden=true;$('app').hidden=false;
  $('haurl').value=j.ha.url;$('hastatus').textContent=j.ha.connected?'Connected':'Not connected';
- const on=cfg.pages;$('pages').innerHTML=j.pages.filter(p=>p.id!='home').map(p=>`<label><input type=checkbox data-p="${p.id}" ${(!on||on.includes(p.id))?'checked':''}> ${p.label}</label>`).join('');
+ pageDefs=j.pages.filter(p=>p.id!='home');
+ const on=cfg.pages,saved=(cfg.pageOrder||[]).filter(id=>pageDefs.some(p=>p.id==id));
+ pageOrder=saved.concat(pageDefs.map(p=>p.id).filter(id=>!saved.includes(id)));
+ pageOn=new Set(on||pageDefs.map(p=>p.id));
+ renderPages();
  $('unit').value=cfg.tempF?'F':'C';$('lat').value=cfg.lat??'';$('lon').value=cfg.lon??'';$('closeapps').checked=cfg.closeOtherApps;$('voice').checked=!!cfg.voiceAssist;$('ww').value=cfg.wakeWord||'hey_jarvis';$('wth').value=String(cfg.wakeWordThreshold??0.5);if(!$('wth').value)$('wth').value='0.5';$('sendspin').checked=cfg.sendspin!==false;$('followup').checked=!!cfg.followUp;$('yield').checked=cfg.yieldToOthers!==false;$('gain').value=String(cfg.micGain||4);if(!$('gain').value)$('gain').value='4';$('spname').value=cfg.speakerName||'';
  renderTiles();
  api('/api/apps').then(a=>{apps=a;$('apps').innerHTML=a.map(x=>`<label><input type=checkbox data-a="${x.pkg}" ${cfg.hiddenApps.includes(x.pkg)?'checked':''}> ${esc(x.label)}</label>`).join('')});
  if(j.ha.connected)api('/api/ha/entities').then(e=>{ent=e;renderEnt();renderCals()}).catch(()=>{});
 }
+function renderPages(){$('pages').innerHTML=pageOrder.map((id,i)=>{const p=pageDefs.find(x=>x.id==id),locked=id=='browser';return `<div class=row><label style="flex:1"><input type=checkbox data-p="${p.id}" ${pageOn.has(p.id)?'checked':''} onchange="setPage('${p.id}',this.checked)"> ${p.label}</label>${locked?'<span class=dim>always last</span>':`<button class=sec onclick="mvPage(${i},-1)">↑</button><button class=sec onclick="mvPage(${i},1)">↓</button>`}</div>`}).join('')}
+function setPage(id,on){on?pageOn.add(id):pageOn.delete(id)}
+function mvPage(i,d){const j=i+d;if(j<0||j>=pageOrder.length||pageOrder[j]=='browser')return;[pageOrder[i],pageOrder[j]]=[pageOrder[j],pageOrder[i]];renderPages()}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function collect(){
- cfg.pages=[...document.querySelectorAll('[data-p]')].filter(c=>c.checked).map(c=>c.dataset.p);
+ cfg.pages=pageOrder.filter(id=>pageOn.has(id));cfg.pageOrder=pageOrder.slice();
  if(document.querySelector('[data-c]'))cfg.calendars=[...document.querySelectorAll('[data-c]')].filter(c=>c.checked).map(c=>c.dataset.c);
  cfg.tempF=$('unit').value=='F';cfg.lat=$('lat').value===''?null:+$('lat').value;cfg.lon=$('lon').value===''?null:+$('lon').value;
  cfg.closeOtherApps=$('closeapps').checked;cfg.voiceAssist=$('voice').checked;cfg.wakeWord=$('ww').value;cfg.wakeWordThreshold=+$('wth').value;cfg.sendspin=$('sendspin').checked;cfg.followUp=$('followup').checked;cfg.yieldToOthers=$('yield').checked;cfg.micGain=+$('gain').value;cfg.speakerName=$('spname').value.trim();
