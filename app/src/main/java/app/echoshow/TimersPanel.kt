@@ -55,7 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private val DIM = Color(0xFF8A97A5)
 private val CARD = Color(0xFF1B2128)
@@ -128,7 +130,10 @@ fun TimersPanel() {
     var customDialog by remember { mutableStateOf(false) }
     var alarmDialog by remember { mutableStateOf(false) }
     val is24 = remember { DateFormat.is24HourFormat(ctx) }
-    val sounds = remember { AlarmSounds.list(ctx) }
+    // Reading the ringtone list from the system can take over a second, so never do it while
+    // composing the page: the page is prebuilt during a swipe to its neighbour.
+    var sounds by remember { mutableStateOf<List<AlarmSound>>(emptyList()) }
+    LaunchedEffect(Unit) { sounds = withContext(Dispatchers.IO) { AlarmSounds.list(ctx) } }
 
     Row(Modifier.fillMaxSize().background(Color(0xFF101418)).padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
