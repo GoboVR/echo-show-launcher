@@ -63,41 +63,6 @@ fun HomePanel(color: Color, onLongPress: () -> Unit = {}) {
         QuickActions(Modifier.align(Alignment.TopStart).padding(top = 8.dp, start = 8.dp), color)
         TimerChips(Modifier.align(Alignment.BottomCenter).padding(bottom = 30.dp), color)
         NowPlayingCard(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 16.dp))
-        PresenceChip(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 44.dp))
-    }
-}
-
-/** Small line on the clock screen while phone presence is on: state, raw and smoothed RSSI, thresholds. */
-@Composable
-fun PresenceChip(modifier: Modifier = Modifier) {
-    val cfg by ConfigStore.config.collectAsState()
-    val i by Presence.info.collectAsState()
-    if (!cfg.presenceEnabled) return
-    val room = i.room.ifBlank { cfg.presenceRoom }.ifBlank { "room" }
-    val enter = i.enterThreshold
-    val leave = i.leaveThreshold
-    val raw = i.rawRssi
-    val sm = i.smoothedRssi
-    val color = when {
-        !i.hasPermission || !i.bluetoothOn || (i.error.isNotBlank() && !i.scanning) -> Color(0xFFE57373)
-        i.present -> Color(0xFF81C784)
-        else -> Color(0xFFB8C2CC)
-    }
-    val text = when {
-        !i.hasPermission -> "Phone presence: needs location permission"
-        !i.bluetoothOn -> "Phone presence: Bluetooth is off"
-        i.error.isNotBlank() && !i.scanning -> "Phone presence: ${i.error}"
-        i.present -> "● $room phone: in room · avg $sm / raw $raw dBm (enter $enter, leave $leave)"
-        sm != null && raw != null && sm >= enter && i.samples > 0 -> "● $room phone: in range, waiting… · avg $sm / raw $raw dBm (enter $enter)"
-        raw != null -> "○ $room phone: not in room · avg ${sm ?: "-"} / raw $raw dBm (enter $enter, leave $leave)"
-        else -> "○ $room phone: not in room · no beacon yet (enter $enter, leave $leave)"
-    }
-    Row(
-        modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-            .background(Color(0xCC000000)).padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text, color = color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

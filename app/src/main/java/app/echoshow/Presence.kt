@@ -22,7 +22,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
-/** What the home screen and the setup page show about the phone presence scan. */
+/** What the setup page shows about the phone presence scan. */
 data class PresenceInfo(
     val enabled: Boolean = true,
     val room: String = "",
