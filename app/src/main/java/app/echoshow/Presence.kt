@@ -26,9 +26,9 @@ import kotlin.math.roundToInt
 data class PresenceInfo(
     val enabled: Boolean = true,
     val room: String = "",
-    val enterThreshold: Int = -50,
-    val leaveThreshold: Int = -60,
-    val smoothSeconds: Int = 15,
+    val enterThreshold: Int = -58,
+    val leaveThreshold: Int = -68,
+    val smoothSeconds: Int = 2,
     val present: Boolean = false,
     val rawRssi: Int? = null,
     val smoothedRssi: Int? = null,
@@ -48,8 +48,9 @@ data class PresenceInfo(
     val uuid: String = "",
     val major: Int = 1,
     val minor: Int = 1,
-    val onSeconds: Int = 45,
-    val offSeconds: Int = 120,
+    val onSeconds: Int = 1,
+    val leaveHoldSeconds: Int = 5,
+    val offSeconds: Int = 10,
 )
 
 /**
@@ -60,8 +61,8 @@ data class PresenceInfo(
  *  - "present" after the smoothed value reaches the enter threshold and stays above the leave
  *    threshold for [onSeconds]; a dip into the band between leave and enter keeps the wait going,
  *    but reaching the leave threshold restarts it.
- *  - "not present" when the smoothed value is at or below the leave threshold (weaker), or when no
- *    beacon was seen for [offSeconds].
+ *  - "not present" after the smoothed value stays at or below the leave threshold (weaker) for
+ *    [leaveHoldSeconds], or when no beacon was seen for [offSeconds].
  * The gap between the two thresholds stops flapping near one level. One event per change:
  * echoshow_presence with {"room":..., "present":bool, "rssi":smoothed}.
  */
@@ -69,7 +70,7 @@ object Presence {
     private const val TAG = "Presence"
     private const val APPLE_COMPANY_ID = 0x004C
     /** A beacon count is "recent" for entering if it arrived within this long (or the smooth window). */
-    private const val ENTER_RECENT_MS = 20_000L
+    private const val ENTER_RECENT_MS = 5_000L
     private const val LOG_EVERY_MS = 15_000L
 
     private data class Sample(val t: Long, val rssi: Int)
@@ -96,6 +97,7 @@ object Presence {
     private var lastSeenAt = 0L
     private var lastSeenElapsed = 0L
     private var enterSinceElapsed = 0L
+    private var leaveSinceElapsed = 0L
     private var lastReportAt = 0L
     private var lastReportOk: Boolean? = null
     private var lastLogAt = 0L
@@ -158,7 +160,7 @@ object Presence {
         return Triple(uuid, major, minor)
     }
 
-    private fun windowMs(cfg: AppConfig): Long = cfg.presenceSmoothSeconds.coerceIn(3, 120) * 1000L
+    private fun windowMs(cfg: AppConfig): Long = cfg.presenceSmoothSeconds.coerceIn(1, 120) * 1000L
 
     /** Drops samples older than the window and recomputes the average. When the window is empty the last average stays. */
     private fun pruneAndSmooth(now: Long, windowMs: Long) {
@@ -183,12 +185,14 @@ object Presence {
         val leave = minOf(cfg.presenceLeaveThreshold, enter - 1)
         val window = windowMs(cfg)
         val onMs = cfg.presenceOnSeconds.coerceAtLeast(1) * 1000L
+        val holdMs = cfg.presenceLeaveHoldSeconds.coerceAtLeast(1) * 1000L
         val offMs = cfg.presenceOffSeconds.coerceAtLeast(1) * 1000L
         pruneAndSmooth(now, window)
 
         if (!cfg.presenceEnabled) {
             present = false
             enterSinceElapsed = 0L
+            leaveSinceElapsed = 0L
             samples.clear()
             smoothed = null
             rawRssi = null
@@ -196,18 +200,20 @@ object Presence {
             val sm = smoothed
             val recent = lastSeenElapsed > 0L && now - lastSeenElapsed <= maxOf(window, ENTER_RECENT_MS)
             if (!present) {
+                leaveSinceElapsed = 0L
                 if (sm == null || !recent) {
                     enterSinceElapsed = 0L
                 } else {
-                    // Start the wait when the smoothed value reaches the enter level. During the
-                    // wait a dip into the band between leave and enter is fine (hysteresis); only
-                    // reaching the leave level (or losing the beacon) restarts the wait.
+                    // Start the short wait when the smoothed value reaches the enter level. During
+                    // the wait a dip into the band between leave and enter is fine (hysteresis);
+                    // only reaching the leave level (or losing the beacon) restarts the wait.
                     if (sm >= enter && enterSinceElapsed == 0L) enterSinceElapsed = now
                     if (enterSinceElapsed > 0L) {
                         if (sm <= leave) {
                             enterSinceElapsed = 0L
                         } else if (now - enterSinceElapsed >= onMs) {
                             present = true
+                            leaveSinceElapsed = 0L
                             Log.i(TAG, "state -> present (smoothed ${sm.roundToInt()}, raw ${rawRssi ?: "?"}, enter $enter, leave $leave)")
                             report(cfg, true)
                         }
@@ -216,12 +222,23 @@ object Presence {
             } else {
                 val noBeacon = lastSeenElapsed == 0L || now - lastSeenElapsed >= offMs
                 val weak = sm != null && sm <= leave
-                if (noBeacon || weak) {
+                if (noBeacon) {
                     present = false
                     enterSinceElapsed = 0L
-                    val why = if (weak) "smoothed ${sm?.roundToInt()} <= leave $leave" else "no beacon for ${cfg.presenceOffSeconds}s"
-                    Log.i(TAG, "state -> not present ($why, raw ${rawRssi ?: "?"})")
+                    leaveSinceElapsed = 0L
+                    Log.i(TAG, "state -> not present (no beacon for ${cfg.presenceOffSeconds}s, raw ${rawRssi ?: "?"})")
                     report(cfg, false)
+                } else if (weak) {
+                    if (leaveSinceElapsed == 0L) leaveSinceElapsed = now
+                    if (now - leaveSinceElapsed >= holdMs) {
+                        present = false
+                        enterSinceElapsed = 0L
+                        leaveSinceElapsed = 0L
+                        Log.i(TAG, "state -> not present (smoothed ${sm?.roundToInt()} <= leave $leave for ${cfg.presenceLeaveHoldSeconds}s, raw ${rawRssi ?: "?"})")
+                        report(cfg, false)
+                    }
+                } else {
+                    leaveSinceElapsed = 0L
                 }
             }
         }
@@ -244,7 +261,8 @@ object Presence {
             scanStartedAt = if (scanStartedAt > 0L) System.currentTimeMillis() - (now - scanStartedAt) else 0L,
             scanResultCount = scanResultCount, matchCount = matchCount, lastDeviceSeen = lastDeviceSeen, error = error,
             uuid = cfg.presenceUuid, major = cfg.presenceMajor, minor = cfg.presenceMinor,
-            onSeconds = cfg.presenceOnSeconds, offSeconds = cfg.presenceOffSeconds,
+            onSeconds = cfg.presenceOnSeconds, leaveHoldSeconds = cfg.presenceLeaveHoldSeconds,
+            offSeconds = cfg.presenceOffSeconds,
         )
         if (next != cur) _info.value = next
     }
@@ -265,6 +283,7 @@ object Presence {
             smoothed = null
             lastSeenElapsed = 0L
             enterSinceElapsed = 0L
+            leaveSinceElapsed = 0L
             error = ""
             Log.i(TAG, "BLE scan started")
         }.onFailure {
@@ -321,6 +340,6 @@ object Presence {
             .put("lastDeviceSeen", i.lastDeviceSeen)
             .put("error", i.error)
             .put("uuid", i.uuid).put("major", i.major).put("minor", i.minor)
-            .put("onSeconds", i.onSeconds).put("offSeconds", i.offSeconds)
+            .put("onSeconds", i.onSeconds).put("leaveHoldSeconds", i.leaveHoldSeconds).put("offSeconds", i.offSeconds)
     }
 }

@@ -59,15 +59,17 @@ data class AppConfig(
     val presenceMajor: Int = 1,
     val presenceMinor: Int = 1,
     /** Smoothed RSSI (in dBm) must be at or above this (stronger) level to enter "present". */
-    val presenceEnterThreshold: Int = -50,
+    val presenceEnterThreshold: Int = -58,
     /** Smoothed RSSI (in dBm) at or below this (weaker) level leaves "present". Must be lower than the enter level. */
-    val presenceLeaveThreshold: Int = -60,
+    val presenceLeaveThreshold: Int = -68,
     /** Rolling average window for RSSI readings, in seconds. */
-    val presenceSmoothSeconds: Int = 15,
+    val presenceSmoothSeconds: Int = 2,
     /** Smoothed signal must stay above the enter level this long before "present" is reported. */
-    val presenceOnSeconds: Int = 45,
+    val presenceOnSeconds: Int = 1,
+    /** Smoothed signal at or below the leave level for this long before "not present" is reported. */
+    val presenceLeaveHoldSeconds: Int = 5,
     /** With no beacon seen, report "not present" after this long. */
-    val presenceOffSeconds: Int = 120,
+    val presenceOffSeconds: Int = 10,
 )
 
 /** Stock system apps that are rarely useful on a Show (hidden from the Apps page, not uninstalled). */
@@ -172,7 +174,8 @@ object ConfigStore {
         .put("presenceMajor", c.presenceMajor).put("presenceMinor", c.presenceMinor)
         .put("presenceEnterThreshold", c.presenceEnterThreshold).put("presenceLeaveThreshold", c.presenceLeaveThreshold)
         .put("presenceSmoothSeconds", c.presenceSmoothSeconds)
-        .put("presenceOnSeconds", c.presenceOnSeconds).put("presenceOffSeconds", c.presenceOffSeconds)
+        .put("presenceOnSeconds", c.presenceOnSeconds).put("presenceLeaveHoldSeconds", c.presenceLeaveHoldSeconds)
+        .put("presenceOffSeconds", c.presenceOffSeconds)
 
     fun fromJson(j: JSONObject): AppConfig {
         fun strs(a: JSONArray?) = a?.let { (0 until it.length()).map { i -> it.getString(i) } }
@@ -209,11 +212,12 @@ object ConfigStore {
             presenceUuid = j.optString("presenceUuid", "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"),
             presenceMajor = j.optInt("presenceMajor", 1),
             presenceMinor = j.optInt("presenceMinor", 1),
-            presenceEnterThreshold = j.optInt("presenceEnterThreshold", -50),
-            presenceLeaveThreshold = j.optInt("presenceLeaveThreshold", -60),
-            presenceSmoothSeconds = j.optInt("presenceSmoothSeconds", 15),
-            presenceOnSeconds = j.optInt("presenceOnSeconds", 45),
-            presenceOffSeconds = j.optInt("presenceOffSeconds", 120),
+            presenceEnterThreshold = j.optInt("presenceEnterThreshold", -58),
+            presenceLeaveThreshold = j.optInt("presenceLeaveThreshold", -68),
+            presenceSmoothSeconds = j.optInt("presenceSmoothSeconds", 2),
+            presenceOnSeconds = j.optInt("presenceOnSeconds", 1),
+            presenceLeaveHoldSeconds = j.optInt("presenceLeaveHoldSeconds", 5),
+            presenceOffSeconds = j.optInt("presenceOffSeconds", 10),
         )
     }
 }
