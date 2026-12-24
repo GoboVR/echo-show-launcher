@@ -41,7 +41,7 @@ Nothing about your home is stored in the app's code: everything below is stored 
    - choose the **Controls** tiles from your Home Assistant lights, switches, scenes and scripts (names and emoji are editable),
    - choose which Home Assistant **calendars** to show,
    - pick the **Ring View** entities: live camera, snapshot camera, take-snapshot button, doorbell ding entity, optional motion entity and last activity sensor, and turn the doorbell popup, spoken announcement and two-way talk on or off,
-   - set **Phone presence** (Bluetooth beacon UUID, major, minor, RSSI threshold, timing) and see the live scan state, last RSSI and threshold,
+   - set **Phone presence** (Bluetooth beacon UUID, major, minor, enter and leave RSSI thresholds, smoothing and timing) and see the live scan state, raw and smoothed RSSI,
    - set weather units and an optional manual location,
    - hide apps from the Apps page.
 
@@ -108,14 +108,16 @@ The app can scan Bluetooth LE for an iBeacon from the **Home Assistant companion
 
 You can change these in the setup page under **Phone presence (Bluetooth)**, then set the same values on the phone.
 
-**In the app:** the setup page has **Phone presence (Bluetooth)** with on/off, room name, UUID, major, minor, RSSI threshold (default `-60` dBm), **Stay strong** (default 45 s) and **Leave after** (default 120 s). Keep the phone near the Echo and read the status line there or on the clock screen: it shows the current state, the last RSSI and the threshold (for example `● gobo phone: in room · -55 dBm (needs -60)`). Watch the last RSSI at different distances to tune the threshold.
+**In the app:** the setup page has **Phone presence (Bluetooth)** with on/off, room name, UUID, major, minor, **Enter threshold** (default `-50` dBm), **Leave threshold** (default `-60` dBm), **Average RSSI over** (default 15 s), **Stay above enter for** (default 45 s) and **No beacon: leave after** (default 120 s). Keep the phone near the Echo and read the status line there or on the clock screen: it shows the current state, the raw and smoothed (average) RSSI and both thresholds, for example `● gobo phone: in room · avg -38 / raw -25 dBm (enter -50, leave -60)`. Watch the numbers at different distances to tune the thresholds.
 
 **Report to Home Assistant:** one event per state change, sent with the Home Assistant token saved in the app:
 
 - Event name: `echoshow_presence`
-- Payload: `{"room":"gobo","present":true,"rssi":-55}` when the phone is in the room, and `{"room":"gobo","present":false,"rssi":-70}` when the strong signal is gone. `rssi` is the last reading in dBm, `room` is the room name from the setup page.
+- Payload: `{"room":"gobo","present":true,"rssi":-38}` when the phone is in the room, and `{"room":"gobo","present":false,"rssi":-62}` when it leaves. `rssi` is the smoothed RSSI in dBm, `room` is the room name from the setup page.
 
-How it decides: a reading at or above the threshold counts as strong. When strong readings continue for **Stay strong** seconds (a gap of 10 s or less is allowed), the app reports `present: true`. When no strong reading has arrived for **Leave after** seconds (weak readings or no readings at all), it reports `present: false`. It scans only while the app's background service runs and when the location permission is granted.
+How it decides: raw iBeacon RSSI jumps a lot (for example -20 to -60 dBm in the same spot), so the app averages the readings from the last **Average RSSI over** seconds (default 15 s) and decides from that smoothed value. A single strong or weak packet cannot flip the state. Stronger means a higher number: `-20` is very strong, `-45` is strong, `-55` is weaker, `-90` is far away. When the smoothed value reaches **Enter threshold** (`-50` dBm by default), the app starts a wait of **Stay above enter for** seconds (default 45 s) and then reports `present: true`. During the wait the value may dip into the band between the two thresholds (hysteresis); only falling to the leave threshold or losing the beacon restarts the wait. When the smoothed value falls to **Leave threshold** (`-60` dBm by default, which must be lower than the enter threshold) or no beacon has been seen for **No beacon: leave after** seconds (default 120 s), it reports `present: false`. The gap between the two thresholds stops the state from flapping near one level. When no packet arrives, the last smoothed value is kept and shown as is. It scans only while the app's background service runs and when the location permission is granted.
+
+To test in the room: keep the phone near the Echo and watch the clock line. The raw number will jump (for example -41 to -65 dBm); the average should settle around -46 to -48 dBm. With the defaults (`-50` enter, `-60` leave), the state should become "in room" after about 45 s and stay there while the raw number jumps. To test far from the room: take the phone to another room and watch the average fall to `-60` or below; the state should become "not in room". If the average in your room is near `-48`, lower the thresholds a little (for example `-52` and `-62`); if it stays "in room" from far away, raise them (for example `-45` and `-55`).
 
 Example Home Assistant automation (change the action to yours):
 

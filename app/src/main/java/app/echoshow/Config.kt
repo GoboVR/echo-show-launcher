@@ -58,11 +58,15 @@ data class AppConfig(
     val presenceUuid: String = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
     val presenceMajor: Int = 1,
     val presenceMinor: Int = 1,
-    /** A reading at or above this RSSI (in dBm) counts as strong (near the Echo). */
-    val presenceRssiThreshold: Int = -60,
-    /** Strong signal must last this long before "present" is reported. */
+    /** Smoothed RSSI (in dBm) must be at or above this (stronger) level to enter "present". */
+    val presenceEnterThreshold: Int = -50,
+    /** Smoothed RSSI (in dBm) at or below this (weaker) level leaves "present". Must be lower than the enter level. */
+    val presenceLeaveThreshold: Int = -60,
+    /** Rolling average window for RSSI readings, in seconds. */
+    val presenceSmoothSeconds: Int = 15,
+    /** Smoothed signal must stay above the enter level this long before "present" is reported. */
     val presenceOnSeconds: Int = 45,
-    /** Strong signal must be gone this long before "not present" is reported. */
+    /** With no beacon seen, report "not present" after this long. */
     val presenceOffSeconds: Int = 120,
 )
 
@@ -166,7 +170,9 @@ object ConfigStore {
         .put("ringTalk", c.ringTalk).put("ringDoorbellPopup", c.ringDoorbellPopup).put("ringDoorbellAnnounce", c.ringDoorbellAnnounce)
         .put("presenceEnabled", c.presenceEnabled).put("presenceRoom", c.presenceRoom).put("presenceUuid", c.presenceUuid)
         .put("presenceMajor", c.presenceMajor).put("presenceMinor", c.presenceMinor)
-        .put("presenceRssiThreshold", c.presenceRssiThreshold).put("presenceOnSeconds", c.presenceOnSeconds).put("presenceOffSeconds", c.presenceOffSeconds)
+        .put("presenceEnterThreshold", c.presenceEnterThreshold).put("presenceLeaveThreshold", c.presenceLeaveThreshold)
+        .put("presenceSmoothSeconds", c.presenceSmoothSeconds)
+        .put("presenceOnSeconds", c.presenceOnSeconds).put("presenceOffSeconds", c.presenceOffSeconds)
 
     fun fromJson(j: JSONObject): AppConfig {
         fun strs(a: JSONArray?) = a?.let { (0 until it.length()).map { i -> it.getString(i) } }
@@ -203,7 +209,9 @@ object ConfigStore {
             presenceUuid = j.optString("presenceUuid", "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"),
             presenceMajor = j.optInt("presenceMajor", 1),
             presenceMinor = j.optInt("presenceMinor", 1),
-            presenceRssiThreshold = j.optInt("presenceRssiThreshold", -60),
+            presenceEnterThreshold = j.optInt("presenceEnterThreshold", -50),
+            presenceLeaveThreshold = j.optInt("presenceLeaveThreshold", -60),
+            presenceSmoothSeconds = j.optInt("presenceSmoothSeconds", 15),
             presenceOnSeconds = j.optInt("presenceOnSeconds", 45),
             presenceOffSeconds = j.optInt("presenceOffSeconds", 120),
         )
