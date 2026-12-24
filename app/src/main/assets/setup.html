@@ -56,6 +56,16 @@
 <label><input type="checkbox" id="ringannounce"> Say "Someone is at the front door" when the doorbell rings</label>
 <button onclick="save('Saved')">Save</button>
 
+<h2>Phone presence (Bluetooth)</h2>
+<p class="dim">Scans Bluetooth LE for one iBeacon from the Home Assistant companion app's BLE transmitter. Signal strength is the range filter: only readings at or above the RSSI threshold count as "in the room". When the strong signal lasts for "stay strong" seconds, the app fires Home Assistant event <b>echoshow_presence</b> with <code>{"room":"...","present":true,"rssi":-55}</code>. When the strong signal is gone for "leave after" seconds, it fires <code>{"room":"...","present":false,"rssi":-70}</code>. It sends one event per change. On the phone, turn on the BLE transmitter in the Home Assistant app with beacon type iBeacon and the same UUID, Major and Minor as below.</p>
+<label><input type="checkbox" id="psenabled"> Scan for my phone and report presence to Home Assistant</label>
+<label>Room name (sent in the event) <input id="psroom" type="text" placeholder="gobo"></label>
+<label>Beacon UUID <input id="psuuid" type="text" placeholder="a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"></label>
+<div class="row"><label style="flex:1">Major <input id="psmajor" type="number" min="0" max="65535"></label><label style="flex:1">Minor <input id="psminor" type="number" min="0" max="65535"></label></div>
+<div class="row"><label style="flex:1">RSSI threshold (dBm; a weaker signal does not count) <input id="psrssi" type="number" min="-100" max="-20"></label><label style="flex:1">Stay strong (seconds) <input id="psonsecs" type="number" min="5" max="600"></label><label style="flex:1">Leave after (seconds) <input id="psoffsecs" type="number" min="10" max="3600"></label></div>
+<div class="row"><button onclick="save('Saved')">Save</button><button class="sec" onclick="presenceStatus()">Refresh status</button></div>
+<div id="presencestatus" class="dim">—</div>
+
 <h2>Voice and music</h2>
 <label><input type="checkbox" id="voice"> Voice assistant: listen for the wake word and answer with Home Assistant Assist (the hardware mic switch always turns it off)</label>
 <label>Wake word <select id="ww"><option value="hey_jarvis">Hey Jarvis</option><option value="ok_nabu">Okay Nabu</option><option value="alexa">Alexa</option><option value="hey_mycroft">Hey Mycroft</option></select></label>
@@ -89,6 +99,8 @@ async function load(){
  renderPages();
  $('unit').value=cfg.tempF?'F':'C';$('lat').value=cfg.lat??'';$('lon').value=cfg.lon??'';$('closeapps').checked=cfg.closeOtherApps;$('voice').checked=!!cfg.voiceAssist;$('ww').value=cfg.wakeWord||'hey_jarvis';$('wth').value=String(cfg.wakeWordThreshold??0.5);if(!$('wth').value)$('wth').value='0.5';$('sendspin').checked=cfg.sendspin!==false;$('followup').checked=!!cfg.followUp;$('yield').checked=cfg.yieldToOthers!==false;$('gain').value=String(cfg.micGain||4);if(!$('gain').value)$('gain').value='4';$('spname').value=cfg.speakerName||'';
  $('ringtalk').checked=cfg.ringTalk!==false;$('ringpopup').checked=cfg.ringDoorbellPopup!==false;$('ringannounce').checked=cfg.ringDoorbellAnnounce!==false;
+ $('psenabled').checked=cfg.presenceEnabled!==false;$('psroom').value=cfg.presenceRoom||'';$('psuuid').value=cfg.presenceUuid||'';$('psmajor').value=cfg.presenceMajor??1;$('psminor').value=cfg.presenceMinor??1;$('psrssi').value=cfg.presenceRssiThreshold??-60;$('psonsecs').value=cfg.presenceOnSeconds??45;$('psoffsecs').value=cfg.presenceOffSeconds??120;
+ presenceStatus();setInterval(()=>{if(!$('app').hidden)presenceStatus()},2000);
  renderRing();
  renderTiles();
  api('/api/apps').then(a=>{apps=a;$('apps').innerHTML=a.map(x=>`<label><input type=checkbox data-a="${x.pkg}" ${cfg.hiddenApps.includes(x.pkg)?'checked':''}> ${esc(x.label)}</label>`).join('')});
@@ -106,10 +118,20 @@ function collect(){
  cfg.tempF=$('unit').value=='F';cfg.lat=$('lat').value===''?null:+$('lat').value;cfg.lon=$('lon').value===''?null:+$('lon').value;
  cfg.ringLiveEntity=$('ringlive').value;cfg.ringSnapshotEntity=$('ringsnap').value;cfg.ringSnapshotButton=$('ringbtn').value;cfg.ringDingEntity=$('ringding').value;cfg.ringMotionEntity=$('ringmotion').value;cfg.ringLastActivityEntity=$('ringact').value;
  cfg.ringTalk=$('ringtalk').checked;cfg.ringDoorbellPopup=$('ringpopup').checked;cfg.ringDoorbellAnnounce=$('ringannounce').checked;
+ cfg.presenceEnabled=$('psenabled').checked;cfg.presenceRoom=$('psroom').value.trim();cfg.presenceUuid=$('psuuid').value.trim();cfg.presenceMajor=+$('psmajor').value||0;cfg.presenceMinor=+$('psminor').value||0;cfg.presenceRssiThreshold=+$('psrssi').value||-60;cfg.presenceOnSeconds=+$('psonsecs').value||45;cfg.presenceOffSeconds=+$('psoffsecs').value||120;
  cfg.closeOtherApps=$('closeapps').checked;cfg.voiceAssist=$('voice').checked;cfg.wakeWord=$('ww').value;cfg.wakeWordThreshold=+$('wth').value;cfg.sendspin=$('sendspin').checked;cfg.followUp=$('followup').checked;cfg.yieldToOthers=$('yield').checked;cfg.micGain=+$('gain').value;cfg.speakerName=$('spname').value.trim();
  if(apps.length)cfg.hiddenApps=[...document.querySelectorAll('[data-a]')].filter(c=>c.checked).map(c=>c.dataset.a);
 }
 async function save(m){collect();try{await api('/api/config',cfg);flash(m||'Saved')}catch(e){flash(e.message,1)}}
+async function presenceStatus(){try{
+ const j=await api('/api/presence');const ago=t=>!t?'never':Math.round((Date.now()-t)/1000)+'s ago';
+ let s=(j.present?'IN ROOM':'not in room')+` · threshold ${j.threshold} dBm · last RSSI ${j.lastRssi??'none'} (${ago(j.lastSeenAt)})`;
+ s+=` · ${j.scanning?'scanning':(j.bluetoothOn?(j.hasPermission?'not scanning':'no location permission'):'Bluetooth off')}`;
+ s+=` · results ${j.scanResultCount}, beacon matches ${j.matchCount}`;
+ if(j.error)s+=' · '+j.error;
+ if(j.lastReportAt)s+=` · last event ${ago(j.lastReportAt)} (${j.lastReportOk?'ok':'failed'})`;
+ $('presencestatus').textContent=s;
+}catch(e){$('presencestatus').textContent=e.message}}
 function flash(t,bad){const m=$('msg');m.textContent=t;m.className=bad?'err':'ok';setTimeout(()=>m.textContent='',4000)}
 let wakeTimer;function testWake(){clearInterval(wakeTimer);let n=0;$('wakescore').textContent='Say the wake word…';
  wakeTimer=setInterval(async()=>{n++;try{const j=await api('/api/wakelevel');$('wakescore').textContent=`score ${(+j.score).toFixed(2)} (needs ${(+j.threshold).toFixed(2)}), peak ${(+j.peak).toFixed(3)}`}catch(e){$('wakescore').textContent=e.message}if(n>=30)clearInterval(wakeTimer)},400)}

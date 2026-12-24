@@ -41,6 +41,7 @@ Nothing about your home is stored in the app's code: everything below is stored 
    - choose the **Controls** tiles from your Home Assistant lights, switches, scenes and scripts (names and emoji are editable),
    - choose which Home Assistant **calendars** to show,
    - pick the **Ring View** entities: live camera, snapshot camera, take-snapshot button, doorbell ding entity, optional motion entity and last activity sensor, and turn the doorbell popup, spoken announcement and two-way talk on or off,
+   - set **Phone presence** (Bluetooth beacon UUID, major, minor, RSSI threshold, timing) and see the live scan state, last RSSI and threshold,
    - set weather units and an optional manual location,
    - hide apps from the Apps page.
 
@@ -91,6 +92,48 @@ trigger:
 action:
   - action: rest_command.echoshow_doorbell
 ```
+
+### Phone presence (Bluetooth)
+
+The app can scan Bluetooth LE for an iBeacon from the **Home Assistant companion app's BLE transmitter** on a phone and report when that phone is close to the Echo. Signal strength is the range filter: a phone across the house gives a weak signal and does not count.
+
+**On the phone (Home Assistant companion app):** open **Settings → Companion app → Manage sensors → BLE Transmitter**, enable it, and set it to beacon type **iBeacon** with the values below. For reliable detection set **Transmit power** to **High** and **Advertise mode** to **Low latency** (or 3 Hz). Leave "Transmit only when on home network" on if you want it only at home. The defaults in the app are:
+
+| Setting | Value |
+|---|---|
+| Beacon type | iBeacon |
+| UUID | `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d` |
+| Major | `1` |
+| Minor | `1` |
+
+You can change these in the setup page under **Phone presence (Bluetooth)**, then set the same values on the phone.
+
+**In the app:** the setup page has **Phone presence (Bluetooth)** with on/off, room name, UUID, major, minor, RSSI threshold (default `-60` dBm), **Stay strong** (default 45 s) and **Leave after** (default 120 s). Keep the phone near the Echo and read the status line there or on the clock screen: it shows the current state, the last RSSI and the threshold (for example `● gobo phone: in room · -55 dBm (needs -60)`). Watch the last RSSI at different distances to tune the threshold.
+
+**Report to Home Assistant:** one event per state change, sent with the Home Assistant token saved in the app:
+
+- Event name: `echoshow_presence`
+- Payload: `{"room":"gobo","present":true,"rssi":-55}` when the phone is in the room, and `{"room":"gobo","present":false,"rssi":-70}` when the strong signal is gone. `rssi` is the last reading in dBm, `room` is the room name from the setup page.
+
+How it decides: a reading at or above the threshold counts as strong. When strong readings continue for **Stay strong** seconds (a gap of 10 s or less is allowed), the app reports `present: true`. When no strong reading has arrived for **Leave after** seconds (weak readings or no readings at all), it reports `present: false`. It scans only while the app's background service runs and when the location permission is granted.
+
+Example Home Assistant automation (change the action to yours):
+
+```yaml
+alias: Gobo is in his room
+trigger:
+  - trigger: event
+    event_type: echoshow_presence
+    event_data:
+      room: gobo
+      present: true
+action:
+  - action: scene.turn_on
+    target:
+      entity_id: scene.make_it_bright
+```
+
+The setup page shows the scan status (Bluetooth on, permission, scanning, results seen, beacon matches, last RSSI, last event sent), and `GET http://<echo-ip>:8929/status` includes the same presence block without a code. On Android 11 the app also needs the **location permission** and location turned on for a Bluetooth LE scan; the app asks for it and `adb shell pm grant app.echoshow android.permission.ACCESS_FINE_LOCATION` grants it without the dialog.
 
 ### Open a page from jarvis
 

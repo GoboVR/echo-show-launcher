@@ -100,6 +100,8 @@ class MainActivity : ComponentActivity() {
         HistoryStore.init(this)
         ControlService.start(this)
         if (ConfigStore.config.value.voiceAssist && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7)
+        // Android needs the location permission (Android 11) or Bluetooth scan permission (12+) for a BLE scan.
+        if (ConfigStore.config.value.presenceEnabled && !Presence.hasPermission(this)) requestPermissions(arrayOf(Presence.requiredPermission()), 8)
         val settings = Settings(this)
         val ambient = AmbientLight(this).flow
         setContent {

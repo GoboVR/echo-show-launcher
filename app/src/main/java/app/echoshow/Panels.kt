@@ -63,6 +63,39 @@ fun HomePanel(color: Color, onLongPress: () -> Unit = {}) {
         QuickActions(Modifier.align(Alignment.TopStart).padding(top = 8.dp, start = 8.dp), color)
         TimerChips(Modifier.align(Alignment.BottomCenter).padding(bottom = 30.dp), color)
         NowPlayingCard(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 16.dp))
+        PresenceChip(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 44.dp))
+    }
+}
+
+/** Small line on the clock screen while phone presence is on: state, last RSSI and the threshold. */
+@Composable
+fun PresenceChip(modifier: Modifier = Modifier) {
+    val cfg by ConfigStore.config.collectAsState()
+    val i by Presence.info.collectAsState()
+    if (!cfg.presenceEnabled) return
+    val room = i.room.ifBlank { cfg.presenceRoom }.ifBlank { "room" }
+    val th = cfg.presenceRssiThreshold
+    val rssi = i.lastRssi
+    val color = when {
+        !i.hasPermission || !i.bluetoothOn || (i.error.isNotBlank() && !i.scanning) -> Color(0xFFE57373)
+        i.present -> Color(0xFF81C784)
+        else -> Color(0xFFB8C2CC)
+    }
+    val text = when {
+        !i.hasPermission -> "Phone presence: needs location permission"
+        !i.bluetoothOn -> "Phone presence: Bluetooth is off"
+        i.error.isNotBlank() && !i.scanning -> "Phone presence: ${i.error}"
+        i.present -> "● $room phone: in room" + (rssi?.let { " · $it dBm" } ?: "") + " (needs $th)"
+        rssi != null && rssi >= th -> "● $room phone: in range, waiting… · $rssi dBm (needs $th)"
+        rssi != null -> "○ $room phone: not in room · last $rssi dBm (needs $th)"
+        else -> "○ $room phone: not in room · no beacon yet (needs $th)"
+    }
+    Row(
+        modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .background(Color(0xCC000000)).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, color = color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

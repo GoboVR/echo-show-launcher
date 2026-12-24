@@ -1,0 +1,269 @@
+package app.echoshow
+
+import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanRecord
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** What the home screen and the setup page show about the phone presence scan. */
+data class PresenceInfo(
+    val enabled: Boolean = true,
+    val room: String = "",
+    val threshold: Int = -60,
+    val present: Boolean = false,
+    val lastRssi: Int? = null,
+    val lastSeenAt: Long = 0L,
+    val strongSinceAt: Long = 0L,
+    val lastReportAt: Long = 0L,
+    val lastReportOk: Boolean? = null,
+    val scanning: Boolean = false,
+    val bluetoothOn: Boolean = false,
+    val hasPermission: Boolean = false,
+    val scanStartedAt: Long = 0L,
+    val scanResultCount: Int = 0,
+    val matchCount: Int = 0,
+    val lastDeviceSeen: String = "",
+    val error: String = "",
+    val uuid: String = "",
+    val major: Int = 1,
+    val minor: Int = 1,
+    val onSeconds: Int = 45,
+    val offSeconds: Int = 120,
+)
+
+/**
+ * Phone presence reporter. Scans Bluetooth LE for one iBeacon (for example from the Home Assistant
+ * companion app's BLE transmitter). Signal strength is the range filter: only a reading at or above
+ * the RSSI threshold counts as "in the room". When that strong signal lasts for [onSeconds], the
+ * app fires the Home Assistant event echoshow_presence with {"room":..., "present":true, "rssi":...}.
+ * When the strong signal is gone for [offSeconds], it fires {"present":false}. One event per change.
+ */
+object Presence {
+    private const val TAG = "Presence"
+    private const val APPLE_COMPANY_ID = 0x004C
+    /** A short weak reading between two strong ones does not break a run. */
+    private const val STRONG_GAP_MS = 10_000L
+    private const val LOG_EVERY_MS = 15_000L
+
+    private lateinit var app: Context
+    private lateinit var callbackHandler: Handler
+    private var ticker: java.util.concurrent.ScheduledExecutorService? = null
+
+    private val _info = MutableStateFlow(PresenceInfo())
+    val info: StateFlow<PresenceInfo> = _info
+
+    private var scanner: android.bluetooth.le.BluetoothLeScanner? = null
+    private var scanning = false
+    private var scanStartedAt = 0L
+    private var scanResultCount = 0
+    private var matchCount = 0
+    private var lastDeviceSeen = ""
+    private var error = ""
+
+    private var present = false
+    private var lastRssi: Int? = null
+    private var lastSeenAt = 0L
+    private var lastStrongElapsed = 0L
+    private var strongSinceElapsed = 0L
+    private var lastReportAt = 0L
+    private var lastReportOk: Boolean? = null
+    private var lastLogAt = 0L
+
+    private val callback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val now = SystemClock.elapsedRealtime()
+            synchronized(this@Presence) {
+                if (!scanning) return
+                scanResultCount++
+                lastDeviceSeen = "${result.device.address} ${result.rssi} dBm"
+                val cfg = ConfigStore.config.value
+                val b = parseIBeacon(result.scanRecord) ?: return
+                if (!b.first.equals(cfg.presenceUuid.trim(), ignoreCase = true) || b.second != cfg.presenceMajor || b.third != cfg.presenceMinor) return
+                matchCount++
+                lastRssi = result.rssi
+                lastSeenAt = System.currentTimeMillis()
+                if (result.rssi >= cfg.presenceRssiThreshold) {
+                    if (strongSinceElapsed == 0L || now - lastStrongElapsed > STRONG_GAP_MS) strongSinceElapsed = now
+                    lastStrongElapsed = now
+                }
+            }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            synchronized(this@Presence) {
+                error = "scan failed ($errorCode)"
+                scanning = false
+                scanner = null
+            }
+            Log.w(TAG, "BLE scan failed: $errorCode")
+        }
+    }
+
+    @Synchronized
+    fun start(ctx: Context) {
+        if (this::app.isInitialized) return
+        app = ctx.applicationContext
+        val ht = HandlerThread("PresenceScan").also { it.start() }
+        callbackHandler = Handler(ht.looper)
+        ticker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "PresenceTicker").apply { isDaemon = true } }
+        ticker!!.scheduleWithFixedDelay({ runCatching { tick() }.onFailure { Log.e(TAG, "tick failed", it) } }, 1, 1, TimeUnit.SECONDS)
+        Log.i(TAG, "presence reporter started")
+    }
+
+    /** The runtime permission this Android version needs for a BLE scan. */
+    fun requiredPermission(): String =
+        if (Build.VERSION.SDK_INT >= 31) Manifest.permission.BLUETOOTH_SCAN else Manifest.permission.ACCESS_FINE_LOCATION
+
+    fun hasPermission(ctx: Context): Boolean =
+        ctx.checkSelfPermission(requiredPermission()) == PackageManager.PERMISSION_GRANTED
+
+    /** Parses an iBeacon record (Apple company id 0x004C, type 0x02, length 0x15). Returns (uuid, major, minor). */
+    fun parseIBeacon(rec: ScanRecord?): Triple<String, Int, Int>? {
+        val data = rec?.manufacturerSpecificData?.get(APPLE_COMPANY_ID) ?: return null
+        if (data.size < 23 || data[0].toInt() != 0x02 || data[1].toInt() != 0x15) return null
+        val hex = data.copyOfRange(2, 18).joinToString("") { "%02x".format(it) }
+        val uuid = "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}"
+        val major = ((data[18].toInt() and 0xFF) shl 8) or (data[19].toInt() and 0xFF)
+        val minor = ((data[20].toInt() and 0xFF) shl 8) or (data[21].toInt() and 0xFF)
+        return Triple(uuid, major, minor)
+    }
+
+    @Synchronized
+    private fun tick() {
+        if (!this::app.isInitialized) return
+        val ctx = app
+        val cfg = ConfigStore.config.value
+        val now = SystemClock.elapsedRealtime()
+        val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+        val btOn = adapter?.isEnabled == true
+        val perm = hasPermission(ctx)
+        val canScan = cfg.presenceEnabled && btOn && perm
+        if (canScan && !scanning) startScan(adapter!!)
+        else if (!canScan && scanning) stopScan()
+
+        if (!cfg.presenceEnabled) {
+            present = false
+            strongSinceElapsed = 0L
+            lastStrongElapsed = 0L
+        } else if (btOn && perm) {
+            if (!present) {
+                if (strongSinceElapsed > 0L) {
+                    if (now - lastStrongElapsed > STRONG_GAP_MS) {
+                        strongSinceElapsed = 0L
+                    } else if (now - strongSinceElapsed >= cfg.presenceOnSeconds.coerceAtLeast(1) * 1000L) {
+                        present = true
+                        Log.i(TAG, "state -> present (rssi ${lastRssi ?: "?"})")
+                        report(cfg, true)
+                    }
+                }
+            } else if (lastStrongElapsed == 0L || now - lastStrongElapsed >= cfg.presenceOffSeconds.coerceAtLeast(1) * 1000L) {
+                present = false
+                strongSinceElapsed = 0L
+                Log.i(TAG, "state -> not present (last rssi ${lastRssi ?: "?"})")
+                report(cfg, false)
+            }
+        }
+
+        if (scanning && now - lastLogAt >= LOG_EVERY_MS) {
+            lastLogAt = now
+            Log.i(TAG, "scan: $scanResultCount results, $matchCount matches, last=${lastRssi ?: "-"} dBm, present=$present, last device=${lastDeviceSeen.ifEmpty { "none" }}")
+        }
+
+        val cur = _info.value
+        val next = PresenceInfo(
+            enabled = cfg.presenceEnabled, room = cfg.presenceRoom, threshold = cfg.presenceRssiThreshold,
+            present = present, lastRssi = lastRssi, lastSeenAt = lastSeenAt,
+            strongSinceAt = if (strongSinceElapsed > 0L) System.currentTimeMillis() - (now - strongSinceElapsed) else 0L,
+            lastReportAt = lastReportAt, lastReportOk = lastReportOk,
+            scanning = scanning, bluetoothOn = btOn, hasPermission = perm,
+            scanStartedAt = if (scanStartedAt > 0L) System.currentTimeMillis() - (now - scanStartedAt) else 0L,
+            scanResultCount = scanResultCount, matchCount = matchCount, lastDeviceSeen = lastDeviceSeen, error = error,
+            uuid = cfg.presenceUuid, major = cfg.presenceMajor, minor = cfg.presenceMinor,
+            onSeconds = cfg.presenceOnSeconds, offSeconds = cfg.presenceOffSeconds,
+        )
+        if (next != cur) _info.value = next
+    }
+
+    private fun startScan(adapter: BluetoothAdapter) {
+        runCatching {
+            val sc = adapter.bluetoothLeScanner ?: error("no BLE scanner")
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+            sc.startScan(null, settings, callback)
+            scanner = sc
+            scanning = true
+            scanStartedAt = SystemClock.elapsedRealtime()
+            scanResultCount = 0
+            matchCount = 0
+            lastDeviceSeen = ""
+            strongSinceElapsed = 0L
+            lastStrongElapsed = 0L
+            error = ""
+            Log.i(TAG, "BLE scan started")
+        }.onFailure {
+            error = "scan start: ${it.message ?: it.javaClass.simpleName}"
+            scanning = false
+            scanner = null
+            Log.w(TAG, error)
+        }
+    }
+
+    private fun stopScan() {
+        runCatching { scanner?.stopScan(callback) }
+        scanner = null
+        scanning = false
+        Log.i(TAG, "BLE scan stopped")
+    }
+
+    private fun report(cfg: AppConfig, newPresent: Boolean) {
+        lastReportAt = System.currentTimeMillis()
+        val data = JSONObject()
+            .put("room", cfg.presenceRoom.trim().ifEmpty { "gobo" })
+            .put("present", newPresent)
+            .put("rssi", lastRssi ?: JSONObject.NULL)
+        Log.i(TAG, "report echoshow_presence $data")
+        Thread {
+            val ok = HaClient.fireEvent("echoshow_presence", data)
+            synchronized(this@Presence) { lastReportOk = ok }
+            if (!ok) Log.w(TAG, "HA event not sent (Home Assistant not set up, or the request failed)")
+        }.apply { isDaemon = true; name = "PresenceReport"; start() }
+    }
+
+    /** Status for the setup page and /status. The server needs the setup code. */
+    fun diagJson(): JSONObject {
+        val i = _info.value
+        return JSONObject()
+            .put("enabled", i.enabled).put("room", i.room)
+            .put("present", i.present)
+            .put("threshold", i.threshold)
+            .put("lastRssi", i.lastRssi ?: JSONObject.NULL)
+            .put("lastSeenAt", i.lastSeenAt)
+            .put("strongSinceAt", i.strongSinceAt)
+            .put("lastReportAt", i.lastReportAt)
+            .put("lastReportOk", i.lastReportOk ?: JSONObject.NULL)
+            .put("scanning", i.scanning)
+            .put("bluetoothOn", i.bluetoothOn)
+            .put("hasPermission", i.hasPermission)
+            .put("scanStartedAt", i.scanStartedAt)
+            .put("scanResultCount", i.scanResultCount)
+            .put("matchCount", i.matchCount)
+            .put("lastDeviceSeen", i.lastDeviceSeen)
+            .put("error", i.error)
+            .put("uuid", i.uuid).put("major", i.major).put("minor", i.minor)
+            .put("onSeconds", i.onSeconds).put("offSeconds", i.offSeconds)
+    }
+}

@@ -177,6 +177,16 @@ object HaClient {
         http.newBuilder().readTimeout(10, TimeUnit.SECONDS).build().newCall(req).execute().close()
     }
 
+    /** Fire a Home Assistant event (POST /api/events/<type>) with [data]; true when HA accepted it. */
+    fun fireEvent(type: String, data: JSONObject): Boolean {
+        if (!configured) return false
+        return runCatching {
+            val body = data.toString().toRequestBody("application/json".toMediaType())
+            val req = Request.Builder().url("$baseUrl/api/events/$type").header("Authorization", "Bearer $token").post(body).build()
+            http.newBuilder().readTimeout(10, TimeUnit.SECONDS).build().newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     /** Events from the given Home Assistant calendars for the next [days] days, merged. */
     fun calendarEvents(entities: List<String>, days: Int = 30): List<CalEvent> {
         val auth = { b: Request.Builder -> b.header("Authorization", "Bearer $token") }

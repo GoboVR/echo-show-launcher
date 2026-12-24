@@ -51,6 +51,19 @@ data class AppConfig(
     val ringDoorbellPopup: Boolean = true,
     /** Say "Someone is at the front door" when the doorbell rings. */
     val ringDoorbellAnnounce: Boolean = true,
+    // Phone presence: BLE iBeacon scan (the beacon comes from the Home Assistant companion app's BLE transmitter).
+    val presenceEnabled: Boolean = true,
+    /** Room name sent to Home Assistant in the echoshow_presence event. */
+    val presenceRoom: String = "gobo",
+    val presenceUuid: String = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+    val presenceMajor: Int = 1,
+    val presenceMinor: Int = 1,
+    /** A reading at or above this RSSI (in dBm) counts as strong (near the Echo). */
+    val presenceRssiThreshold: Int = -60,
+    /** Strong signal must last this long before "present" is reported. */
+    val presenceOnSeconds: Int = 45,
+    /** Strong signal must be gone this long before "not present" is reported. */
+    val presenceOffSeconds: Int = 120,
 )
 
 /** Stock system apps that are rarely useful on a Show (hidden from the Apps page, not uninstalled). */
@@ -151,6 +164,9 @@ object ConfigStore {
         .put("ringMotionEntity", c.ringMotionEntity)
         .put("ringLastActivityEntity", c.ringLastActivityEntity)
         .put("ringTalk", c.ringTalk).put("ringDoorbellPopup", c.ringDoorbellPopup).put("ringDoorbellAnnounce", c.ringDoorbellAnnounce)
+        .put("presenceEnabled", c.presenceEnabled).put("presenceRoom", c.presenceRoom).put("presenceUuid", c.presenceUuid)
+        .put("presenceMajor", c.presenceMajor).put("presenceMinor", c.presenceMinor)
+        .put("presenceRssiThreshold", c.presenceRssiThreshold).put("presenceOnSeconds", c.presenceOnSeconds).put("presenceOffSeconds", c.presenceOffSeconds)
 
     fun fromJson(j: JSONObject): AppConfig {
         fun strs(a: JSONArray?) = a?.let { (0 until it.length()).map { i -> it.getString(i) } }
@@ -182,6 +198,14 @@ object ConfigStore {
             ringTalk = j.optBoolean("ringTalk", true),
             ringDoorbellPopup = j.optBoolean("ringDoorbellPopup", true),
             ringDoorbellAnnounce = j.optBoolean("ringDoorbellAnnounce", true),
+            presenceEnabled = j.optBoolean("presenceEnabled", true),
+            presenceRoom = j.optString("presenceRoom", "gobo"),
+            presenceUuid = j.optString("presenceUuid", "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"),
+            presenceMajor = j.optInt("presenceMajor", 1),
+            presenceMinor = j.optInt("presenceMinor", 1),
+            presenceRssiThreshold = j.optInt("presenceRssiThreshold", -60),
+            presenceOnSeconds = j.optInt("presenceOnSeconds", 45),
+            presenceOffSeconds = j.optInt("presenceOffSeconds", 120),
         )
     }
 }

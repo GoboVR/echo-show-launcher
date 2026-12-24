@@ -38,7 +38,7 @@ adb shell cmd package set-home-activity app.echoshow/.MainActivity  # only after
 The release APK is signed with the debug key (sideloading only). If the build fails with missing classes at runtime after minification, check `app/proguard-rules.pro` (ONNX Runtime, Ktor and the Sendspin classes must be kept).
 
 ## 4. Configure
-Open the setup page (or use the API with the header `X-Setup-Code: <code>`): `GET/POST /api/config`, `POST /api/ha` (url + token, tested before saving), `GET /api/ha/entities`, `GET /api/apps`, `POST /api/assist` (start listening now), `GET /api/miclevel` (microphone test). Walk the person through: Home Assistant, pages, Controls tiles, calendars, weather, voice and music, hidden apps. The long-press dialog on the Echo shows the address and code. A new pairing code can be generated with `POST /api/newcode`.
+Open the setup page (or use the API with the header `X-Setup-Code: <code>`): `GET/POST /api/config`, `POST /api/ha` (url + token, tested before saving), `GET /api/ha/entities`, `GET /api/apps`, `POST /api/assist` (start listening now), `GET /api/miclevel` (microphone test), `GET /api/presence` (BLE phone presence scan status). Walk the person through: Home Assistant, pages, Controls tiles, calendars, weather, voice and music, hidden apps. The long-press dialog on the Echo shows the address and code. A new pairing code can be generated with `POST /api/newcode`.
 
 ## 5. Verify, then report
 - Clock screen shows; swipe through the enabled pages.

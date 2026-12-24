@@ -34,6 +34,7 @@ class ControlService : Service() {
         VolumeControl.init(this)
         HaClient.init(this)
         HistoryStore.init(this)
+        Presence.start(this)
         if (sendspin == null) sendspin = app.echoshow.sendspin.SendspinPlayer(applicationContext, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.e("Sendspin", "failed", e) })).also { it.start() }
         if (voice == null) voice = app.echoshow.assist.VoiceSatellite(applicationContext, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.e("VoiceSatellite", "failed", e) })).also { app.echoshow.assist.VoiceSatellite.instance.value = it; it.start() }
         HaClient.startListening()
@@ -107,6 +108,7 @@ class ControlService : Service() {
             200 to JSONObject().put("ok", true).put("version", version).toString()
         }
         "/api/ha/entities" -> 200 to HaClient.listEntities().toString()
+        "/api/presence" -> 200 to Presence.diagJson().toString()
         "/api/apps" -> {
             val pm = packageManager
             val l = pm.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER), 0)
@@ -179,6 +181,7 @@ class ControlService : Service() {
                 .put("timers", JSONArray().also { a -> Timekeeper.timers.value.forEach { a.put(JSONObject().put("id", it.id).put("label", it.label).put("remainingSeconds", ((it.endAt - now) / 1000).coerceAtLeast(0))) } })
                 .put("alarms", JSONArray().also { a -> Timekeeper.alarms.value.forEach { a.put(JSONObject().put("id", it.id).put("time", "%02d:%02d".format(it.hour, it.minute)).put("days", it.days).put("label", it.label).put("enabled", it.enabled)) } })
                 .put("ringing", RingService.ringing.value?.text ?: JSONObject.NULL)
+                .put("presence", Presence.diagJson())
         }
         "/stop" -> { RingService.send(this, RingService.ACTION_STOP); 200 to JSONObject().put("ok", true) }
         "/doorbell" -> { Doorbell.trigger(this); 200 to JSONObject().put("ok", true) }
