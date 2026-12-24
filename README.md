@@ -3,7 +3,7 @@
 ![License: GPL--3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Platform: Android 11](https://img.shields.io/badge/platform-Android%2011%20(LineageOS%2018.1)-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/made%20with-Kotlin-7F52B2?logo=kotlin&logoColor=white)
-![AI-assisted](https://img.shields.io/badge/AI--assisted-Claude%20Code-D97757?logo=claude&logoColor=white)
+![AI-assisted](https://img.shields.io/badge/AI--assisted-Codebuff-blue)
 ![Last commit](https://img.shields.io/github/last-commit/GoboVR/echo-show-launcher)
 
 > [!WARNING]
