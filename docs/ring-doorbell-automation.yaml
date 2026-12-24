@@ -2,6 +2,7 @@
 #
 # You usually do not need this: the app listens to the ding entity set on its setup page
 # (a binary_sensor turning on, or an event entity changing) and opens the door view by itself.
+# A motion entity picked on the setup page also opens it (for example when someone goes out).
 # Use this if you want a different trigger or a second alert path through the app's LAN server.
 
 # configuration.yaml
@@ -15,5 +16,8 @@ trigger:
   - trigger: state
     entity_id: binary_sensor.front_door_camera_ding
     to: "on"
+  # Optional: also react to motion (for example someone leaving).
+  # - trigger: state
+  #   entity_id: event.front_door_camera_motion
 action:
   - action: rest_command.echoshow_doorbell

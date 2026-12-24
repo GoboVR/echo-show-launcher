@@ -73,7 +73,7 @@ object HaClient {
         val req = Request.Builder().url("$baseUrl/api/states").header("Authorization", "Bearer $token").build()
         val arr = http.newBuilder().readTimeout(15, TimeUnit.SECONDS).build().newCall(req).execute().use { JSONArray(it.body!!.string()) }
         val toggles = JSONArray(); val cals = JSONArray()
-        val cameras = JSONArray(); val buttons = JSONArray(); val doorbells = JSONArray(); val activities = JSONArray()
+        val cameras = JSONArray(); val buttons = JSONArray(); val doorbells = JSONArray(); val motions = JSONArray(); val activities = JSONArray()
         val ok = setOf("light", "switch", "scene", "script", "input_boolean", "fan", "cover")
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i); val id = o.getString("entity_id"); val d = id.substringBefore('.')
@@ -86,11 +86,13 @@ object HaClient {
             if (d == "event" && a.optString("device_class") == "doorbell") doorbells.put(JSONObject().put("id", id).put("name", name))
             if (d == "binary_sensor" && (id.contains("ding") || name.lowercase().contains("ding") || a.optString("device_class") == "doorbell"))
                 doorbells.put(JSONObject().put("id", id).put("name", name))
+            if ((d == "binary_sensor" || d == "event") && (a.optString("device_class") == "motion" || id.contains("motion") || name.lowercase().contains("motion")))
+                motions.put(JSONObject().put("id", id).put("name", name))
             if (d == "sensor" && a.optString("device_class") == "timestamp" && (id.contains("activity") || name.lowercase().contains("activity")))
                 activities.put(JSONObject().put("id", id).put("name", name))
         }
         return JSONObject().put("toggles", toggles).put("calendars", cals)
-            .put("cameras", cameras).put("buttons", buttons).put("doorbells", doorbells).put("activities", activities)
+            .put("cameras", cameras).put("buttons", buttons).put("doorbells", doorbells).put("motions", motions).put("activities", activities)
     }
 
     /** Current state object of one entity, or null. */
@@ -335,6 +337,16 @@ object HaClient {
                     else -> false
                 }
                 if (ding) Doorbell.trigger(app)
+            }
+            // Motion (someone at the door, for example going out): optional second trigger.
+            if (rc.ringMotionEntity.isNotBlank() && entity == rc.ringMotionEntity) {
+                val old = d.optJSONObject("old_state")?.optString("state")
+                val motion = when (entity.substringBefore('.')) {
+                    "binary_sensor" -> st == "on" && old != "on"
+                    "event" -> st != old && st.isNotBlank() && st !in setOf("unknown", "unavailable")
+                    else -> false
+                }
+                if (motion) Doorbell.trigger(app)
             }
             // Ignore our own turn: while it runs, the Show's own assist_satellite entity changes state too.
             if (VoiceSatellite.instance.value?.turnActive == true) return

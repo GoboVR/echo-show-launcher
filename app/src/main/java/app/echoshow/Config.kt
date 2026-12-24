@@ -43,6 +43,8 @@ data class AppConfig(
     val ringSnapshotEntity: String = "",
     val ringSnapshotButton: String = "",
     val ringDingEntity: String = "",
+    /** Motion entity that also opens the door view (optional; blank = doorbell ding only). */
+    val ringMotionEntity: String = "",
     val ringLastActivityEntity: String = "",
     val ringTalk: Boolean = true,
     /** Show a full-screen door view when the doorbell rings. */
@@ -146,6 +148,7 @@ object ConfigStore {
         .put("yieldToOthers", c.yieldToOthers)
         .put("ringLiveEntity", c.ringLiveEntity).put("ringSnapshotEntity", c.ringSnapshotEntity)
         .put("ringSnapshotButton", c.ringSnapshotButton).put("ringDingEntity", c.ringDingEntity)
+        .put("ringMotionEntity", c.ringMotionEntity)
         .put("ringLastActivityEntity", c.ringLastActivityEntity)
         .put("ringTalk", c.ringTalk).put("ringDoorbellPopup", c.ringDoorbellPopup).put("ringDoorbellAnnounce", c.ringDoorbellAnnounce)
 
@@ -174,6 +177,7 @@ object ConfigStore {
             ringSnapshotEntity = j.optString("ringSnapshotEntity", ""),
             ringSnapshotButton = j.optString("ringSnapshotButton", ""),
             ringDingEntity = j.optString("ringDingEntity", ""),
+            ringMotionEntity = j.optString("ringMotionEntity", ""),
             ringLastActivityEntity = j.optString("ringLastActivityEntity", ""),
             ringTalk = j.optBoolean("ringTalk", true),
             ringDoorbellPopup = j.optBoolean("ringDoorbellPopup", true),
