@@ -135,7 +135,7 @@ action:
       entity_id: scene.make_it_bright
 ```
 
-The setup page shows the scan status (Bluetooth on, permission, scanning, results seen, beacon matches, last RSSI, last event sent), and `GET http://<echo-ip>:8929/status` includes the same presence block without a code. On Android 11 the app also needs the **location permission** and location turned on for a Bluetooth LE scan; the app asks for it and `adb shell pm grant app.echoshow android.permission.ACCESS_FINE_LOCATION` grants it without the dialog.
+The scan looks after itself: if a running scan gets no results at all for 25 seconds (Android can silently stop a long-running scan), the app stops it and starts a fresh one, keeping the current room state, and it restarts the scan when Bluetooth is turned off and back on. The setup page shows the scan status (Bluetooth on, permission, scanning, results seen, beacon matches, scan restarts, last RSSI, last event sent), and `GET http://<echo-ip>:8929/status` includes the same presence block without a code. On Android 11 the app also needs the **location permission** and location turned on for a Bluetooth LE scan; the app asks for it and `adb shell pm grant app.echoshow android.permission.ACCESS_FINE_LOCATION` grants it without the dialog.
 
 ### Open a page from jarvis
 

@@ -7,7 +7,10 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanRecord
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -21,6 +24,10 @@ import java.util.ArrayDeque
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+
+/** True when a running scan gets no results for [watchdogMs] and must be restarted. */
+internal fun scanWatchdogDue(canScan: Boolean, scanning: Boolean, msSinceLastResult: Long, watchdogMs: Long): Boolean =
+    canScan && scanning && msSinceLastResult >= watchdogMs
 
 /** What the setup page shows about the phone presence scan. */
 data class PresenceInfo(
@@ -43,6 +50,8 @@ data class PresenceInfo(
     val scanStartedAt: Long = 0L,
     val scanResultCount: Int = 0,
     val matchCount: Int = 0,
+    val scanRestarts: Int = 0,
+    val watchdogSeconds: Int = 25,
     val lastDeviceSeen: String = "",
     val error: String = "",
     val uuid: String = "",
@@ -72,6 +81,8 @@ object Presence {
     /** A beacon count is "recent" for entering if it arrived within this long (or the smooth window). */
     private const val ENTER_RECENT_MS = 5_000L
     private const val LOG_EVERY_MS = 15_000L
+    /** A running scan that gives no results at all for this long is restarted (no callback comes when Android stops it). */
+    const val SCAN_WATCHDOG_MS = 25_000L
 
     private data class Sample(val t: Long, val rssi: Int)
 
@@ -85,8 +96,11 @@ object Presence {
     private var scanner: android.bluetooth.le.BluetoothLeScanner? = null
     private var scanning = false
     private var scanStartedAt = 0L
+    private var scanLastResultAt = 0L
     private var scanResultCount = 0
     private var matchCount = 0
+    private var scanRestarts = 0
+    private var btReceiver: BroadcastReceiver? = null
     private var lastDeviceSeen = ""
     private var error = ""
 
@@ -108,6 +122,7 @@ object Presence {
             synchronized(this@Presence) {
                 if (!scanning) return
                 scanResultCount++
+                scanLastResultAt = now
                 lastDeviceSeen = "${result.device.address} ${result.rssi} dBm"
                 val cfg = ConfigStore.config.value
                 val b = parseIBeacon(result.scanRecord) ?: return
@@ -139,6 +154,24 @@ object Presence {
         callbackHandler = Handler(ht.looper)
         ticker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "PresenceTicker").apply { isDaemon = true } }
         ticker!!.scheduleWithFixedDelay({ runCatching { tick() }.onFailure { Log.e(TAG, "tick failed", it) } }, 1, 1, TimeUnit.SECONDS)
+        // Stop the scan when Bluetooth goes off; a fresh scan starts when Bluetooth comes back.
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                when (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                    BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> synchronized(this@Presence) {
+                        if (scanning) stopScan()
+                        Log.i(TAG, "Bluetooth off: scan stopped")
+                    }
+                    BluetoothAdapter.STATE_ON -> {
+                        Log.i(TAG, "Bluetooth on: starting a fresh scan")
+                        synchronized(this@Presence) { runCatching { tick() }.onFailure { Log.e(TAG, "tick failed", it) } }
+                    }
+                }
+            }
+        }
+        runCatching { app.registerReceiver(r, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)) }
+            .onFailure { Log.w(TAG, "Bluetooth receiver not registered", it) }
+        btReceiver = r
         Log.i(TAG, "presence reporter started")
     }
 
@@ -180,6 +213,14 @@ object Presence {
         val canScan = cfg.presenceEnabled && btOn && perm
         if (canScan && !scanning) startScan(adapter!!)
         else if (!canScan && scanning) stopScan()
+        else if (scanWatchdogDue(canScan, scanning, now - scanLastResultAt, SCAN_WATCHDOG_MS)) {
+            // Android can stop delivering results to a long-running unfiltered scan without a failure
+            // callback. Stop it and start a new one, but keep the presence state and samples.
+            scanRestarts++
+            Log.w(TAG, "scan watchdog: no results for ${(now - scanLastResultAt) / 1000}s, restarting scan ($scanRestarts)")
+            stopScan()
+            startScan(adapter!!, keepState = true)
+        }
 
         val enter = cfg.presenceEnterThreshold
         val leave = minOf(cfg.presenceLeaveThreshold, enter - 1)
@@ -259,7 +300,8 @@ object Presence {
             lastReportAt = lastReportAt, lastReportOk = lastReportOk,
             scanning = scanning, bluetoothOn = btOn, hasPermission = perm,
             scanStartedAt = if (scanStartedAt > 0L) System.currentTimeMillis() - (now - scanStartedAt) else 0L,
-            scanResultCount = scanResultCount, matchCount = matchCount, lastDeviceSeen = lastDeviceSeen, error = error,
+            scanResultCount = scanResultCount, matchCount = matchCount, scanRestarts = scanRestarts,
+            lastDeviceSeen = lastDeviceSeen, error = error,
             uuid = cfg.presenceUuid, major = cfg.presenceMajor, minor = cfg.presenceMinor,
             onSeconds = cfg.presenceOnSeconds, leaveHoldSeconds = cfg.presenceLeaveHoldSeconds,
             offSeconds = cfg.presenceOffSeconds,
@@ -267,7 +309,7 @@ object Presence {
         if (next != cur) _info.value = next
     }
 
-    private fun startScan(adapter: BluetoothAdapter) {
+    private fun startScan(adapter: BluetoothAdapter, keepState: Boolean = false) {
         runCatching {
             val sc = adapter.bluetoothLeScanner ?: error("no BLE scanner")
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
@@ -275,17 +317,20 @@ object Presence {
             scanner = sc
             scanning = true
             scanStartedAt = SystemClock.elapsedRealtime()
+            scanLastResultAt = scanStartedAt
             scanResultCount = 0
             matchCount = 0
             lastDeviceSeen = ""
-            samples.clear()
-            rawRssi = null
-            smoothed = null
-            lastSeenElapsed = 0L
-            enterSinceElapsed = 0L
-            leaveSinceElapsed = 0L
+            if (!keepState) {
+                samples.clear()
+                rawRssi = null
+                smoothed = null
+                lastSeenElapsed = 0L
+                enterSinceElapsed = 0L
+                leaveSinceElapsed = 0L
+            }
             error = ""
-            Log.i(TAG, "BLE scan started")
+            Log.i(TAG, "BLE scan started${if (keepState) " (watchdog restart)" else ""}")
         }.onFailure {
             error = "scan start: ${it.message ?: it.javaClass.simpleName}"
             scanning = false
@@ -337,6 +382,8 @@ object Presence {
             .put("scanStartedAt", i.scanStartedAt)
             .put("scanResultCount", i.scanResultCount)
             .put("matchCount", i.matchCount)
+            .put("scanRestarts", i.scanRestarts)
+            .put("watchdogSeconds", i.watchdogSeconds)
             .put("lastDeviceSeen", i.lastDeviceSeen)
             .put("error", i.error)
             .put("uuid", i.uuid).put("major", i.major).put("minor", i.minor)
