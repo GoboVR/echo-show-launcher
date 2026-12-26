@@ -59,7 +59,7 @@ Once Home Assistant is linked, the Echo listens on the Home Assistant WebSocket 
 
 Ready-made voice automations for timers, alarms (with labels), cancelling alarms and stopping (including "stop", "shut up" and "turn off the timer") are in [`docs/home-assistant-voice-automations.yaml`](docs/home-assistant-voice-automations.yaml).
 
-The clock screen has four quick buttons: **Ask** (listen now, no wake word), **Type** (an on-screen keyboard for typed commands, answered by Home Assistant), **Recent** (the last five questions; tap "Ask again") and **Stop** (silence a ringing timer or alarm). A smaller example: `set a timer for {minutes} minutes` fires event `echoshow_timer` with `seconds: "{{ trigger.slots.minutes|int * 60 }}"`.
+The clock screen has four quick buttons: **Ask** (listen now, no wake word), **Type** (an on-screen keyboard for typed commands, answered by Home Assistant), **Recent** (the last five completed questions; tap "Ask again"; cancelled or dropped requests have no answer and are not kept there) and **Stop** (silence a ringing timer or alarm). A smaller example: `set a timer for {minutes} minutes` fires event `echoshow_timer` with `seconds: "{{ trigger.slots.minutes|int * 60 }}"`.
 
 ### Ring View and doorbell
 
@@ -176,7 +176,8 @@ The Echo is an **ESPHome voice satellite**. Turn it on in the setup page and Hom
 - Your speech then streams to your Home Assistant Assist pipeline and the answer plays on the Echo.
 - Home Assistant can also send announcements and start conversations, voice timers appear on the Echo's own timer list, and a Home Assistant media player controls the volume.
 - The hardware mic switch always disables it. It needs the microphone permission, and the Echo's microphone is quiet, so there is a "Microphone gain" setting.
-- Saying the wake word while it is talking interrupts it, and tapping the screen cancels it.
+- Saying the wake word while it is talking interrupts it. Tapping the screen while it is listening, thinking or answering stops it at once and aborts the request in Home Assistant, so it does not run (the app sends an abort; it does not send the end of the audio, which would let Home Assistant process it).
+- Short noise from the microphone (a tap or bump with less than 240 ms of speech) and silence with no speech are dropped on the Echo: no audio is sent to Home Assistant and the request is cancelled.
 - Follow-up questions (Home Assistant asking for more after a reply) are ignored unless you turn on "Keep listening after Jarvis asks a question".
 - When another Assist satellite (for example an Echo Dot running EchoMuse) hears the same wake word, the Show waits briefly, sees that the other satellite started a turn, and stays quiet with no chime and no error (turn "Stay quiet when another Echo heard the wake word too" off to disable this).
 - The setup page also has a live wake-word test.

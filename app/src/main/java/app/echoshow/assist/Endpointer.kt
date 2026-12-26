@@ -23,8 +23,10 @@ class Endpointer(
     private val noSpeechTimeoutMs: Int = 7000,
     private val minThreshold: Float = 0.012f,
     private val maxThreshold: Float = 0.08f,
+    /** Voiced audio shorter than this (a tap, a bump, a cough) is noise, not a spoken command. */
+    private val minVoicedMs: Int = MIN_VOICED_MS,
 ) {
-    enum class Result { CONTINUE, END_OF_SPEECH, NO_SPEECH }
+    enum class Result { CONTINUE, END_OF_SPEECH, NO_SPEECH, NOISE }
 
     private var frames = 0
     private var floorSum = 0f
@@ -33,6 +35,8 @@ class Endpointer(
     private var aboveRun = 0
     private var silenceMs = 0
     var speechMs = 0; private set
+    /** Time above the lower speech threshold since speech started; a tap gives only 80-160 ms. */
+    var voicedMs = 0; private set
     var peak = 0f; private set
     val noiseFloor: Float get() = if (frames == 0) 0f else floorSum / minOf(frames, calibrationFrames)
 
@@ -52,20 +56,27 @@ class Endpointer(
 
         if (!speechStarted) {
             aboveRun = if (rms > threshold) aboveRun + 1 else 0
-            if (aboveRun >= startFrames) speechStarted = true
-            else if (frames * frameMs >= noSpeechTimeoutMs) return Result.NO_SPEECH
+            if (aboveRun >= startFrames) {
+                speechStarted = true
+                voicedMs = aboveRun * frameMs
+            } else if (frames * frameMs >= noSpeechTimeoutMs) return Result.NO_SPEECH
             return Result.CONTINUE
         }
 
         speechMs += frameMs
-        if (speechMs >= maxSpeechMs) return Result.END_OF_SPEECH
         // Hysteresis: trailing-off syllables are quieter than onsets.
-        if (rms < threshold * 0.7f) {
-            silenceMs += frameMs
-            if (silenceMs >= endSilenceMs) return Result.END_OF_SPEECH
-        } else {
+        if (rms >= threshold * 0.7f) {
+            voicedMs += frameMs
             silenceMs = 0
+        } else {
+            silenceMs += frameMs
         }
+        if (speechMs >= maxSpeechMs || silenceMs >= endSilenceMs)
+            return if (voicedMs >= minVoicedMs) Result.END_OF_SPEECH else Result.NOISE
         return Result.CONTINUE
+    }
+
+    companion object {
+        const val MIN_VOICED_MS = 240
     }
 }

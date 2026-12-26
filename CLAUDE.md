@@ -57,6 +57,8 @@ Open the setup page (or use the API with the header `X-Setup-Code: <code>`): `GE
 - The `VoiceAssistantRequest` (ESPHome message 90) must include `audio_settings` with `volume_multiplier = 1.0`. Left unset, Home Assistant 2026.12 reads 0.0 (digital silence) and the speech-to-text answers "You" to everything. The wake word still works, so it looks like a mic problem; it isn't.
 - Test voice without anyone speaking: have Home Assistant play a text-to-speech phrase through the Echo's media player ("Hey Jarvis, what time is it?"), then read the run with `assist_pipeline/pipeline_debug/list|get` over the WebSocket. Never record or listen to a person's voice while debugging.
 - `adb logcat -s VoiceSatellite` shows the wake score every few seconds and a per-turn line (`turn audio: ...`), numbers only.
+- To cancel a running Assist turn on the Home Assistant side, send `VoiceAssistantRequest` (message 90) with `start=false` (an empty payload). Sending only `VoiceAssistantAudio` with `end=true` (message 106) tells Home Assistant the request is complete and it will run it. The app's `cancel()` sends the abort.
+- The Echo buffers microphone audio until the endpointer hears at least 240 ms of speech; short taps/noise and silence are aborted with `start=false` and never sent as audio.
 - A saved Microphone gain keeps its value after an update; change it on the setup page.
 
 ## Things that are not obvious

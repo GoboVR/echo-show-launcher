@@ -40,6 +40,8 @@ private sealed class In {
     data class Response(val error: Boolean) : In()
     data class Event(val type: Int, val data: Map<String, String>) : In()
     class Audio(val data: ByteArray, val end: Boolean) : In()
+    /** The turn was dropped locally (noise or silence); the pipeline on Home Assistant was aborted. */
+    object Cancelled : In()
 }
 
 /**
@@ -64,6 +66,8 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
     private val timers = HashMap<String, Long>()
     private var diagFrames = 0; private var diagPeak = 0f; private var diagScore = 0f
     @Volatile private var lastBestScore = 0f; @Volatile private var lastPeak = 0f; @Volatile private var lastThreshold = 0.5f
+    /** Set while the current turn is being stopped on purpose (tap or noise): suppresses the audio-end message. */
+    @Volatile private var cancelRequested = false
     /** True while a voice turn (wake, listen, answer) is running; used to ignore our own satellite state changes. */
     val turnActive: Boolean get() = runJob?.isActive == true
 
@@ -144,7 +148,21 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         }
     }
 
-    fun cancel() { runJob?.cancel(); _ui.value = VoiceUi(idle()) }
+    /**
+     * Stop the current turn at once (a tap on the screen, or the wake word interrupting an answer).
+     * Sends VoiceAssistantRequest with start=false, which makes Home Assistant abort the pipeline; an audio-end
+     * message would instead tell Home Assistant the request is complete and let it run.
+     */
+    fun cancel() {
+        val job = runJob
+        if (job != null && job.isActive) {
+            cancelRequested = true
+            val srv = server
+            if (srv != null && runCatching { srv.connected }.getOrDefault(false)) runCatching { srv.send(90, PbWriter()) }
+            job.cancel()
+        }
+        _ui.value = VoiceUi(idle())
+    }
 
     /** Start listening right now, without the wake word (setup page test / API). */
     fun trigger() { if (!audio.isMicrophoneMute && runJob?.isActive != true) scope.launch(Dispatchers.IO) { run(null, "") } }
@@ -221,6 +239,7 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         if (srv == null || !srv.connected) throw IllegalStateException("Not connected to Home Assistant. Add this Echo there (Settings, Devices).")
         inbox = Channel(Channel.UNLIMITED)
         val inbox = this.inbox
+        cancelRequested = false
         _ui.value = VoiceUi(VoicePhase.LISTENING)
         srv.send(90, PbWriter().bool(1, true).str(2, conversationId ?: "").varint(3, 0).msg(4, PbWriter().varint(1, 2).varint(2, 31).float32(3, 1.0f)).str(5, wakePhrase))   // field 4: audio settings: noise suppression 2, auto gain 31 dBFS, volume_multiplier 1.0 (unset = 0.0 = silence on HA 2026.12)
         val first = withTimeoutOrNull(5000) { inbox.receive() } ?: throw IllegalStateException("Home Assistant didn't answer")
@@ -234,7 +253,24 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
         lateinit var streamer: AudioCapture.Listener
         var nFrames = 0
         var agcPeak = 0.05f
-        fun closeMic() { if (micOpen.compareAndSet(true, false)) { mic.remove(streamer); srv.send(106, PbWriter().bool(2, true)) } }
+        // Nothing is sent to Home Assistant until there is real speech: short taps and room noise stay on the Echo.
+        var streaming = false
+        val pending = ArrayDeque<ByteArray>()
+        fun closeMic(end: Boolean = true) {
+            if (micOpen.compareAndSet(true, false)) {
+                mic.remove(streamer)
+                // On a cancel or noise drop, do not send the audio end: Home Assistant takes a closed stream as
+                // "the request is complete" and runs it. The abort message (start=false) already stopped it.
+                if (end && !cancelRequested) srv.send(106, PbWriter().bool(2, true))
+            }
+        }
+        fun abortTurn(reason: String) {
+            Log.i(TAG, "turn audio: $reason, aborting request")
+            cancelRequested = true
+            runCatching { srv.send(90, PbWriter()) }   // start=false: abort the pipeline on Home Assistant
+            closeMic(end = false)
+            inbox.trySend(In.Cancelled)
+        }
         streamer = AudioCapture.Listener { frame, rms ->
             if (!micOpen.get()) return@Listener
             if (audio.isMicrophoneMute) { closeMic(); return@Listener }
@@ -244,12 +280,21 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
             val g = (0.4f / agcPeak).coerceIn(1f, 10f)
             val b = ByteArray(frame.size * 2)
             for (i in frame.indices) { val v = (frame[i] * g).toInt().coerceIn(-32768, 32767); b[2 * i] = v.toByte(); b[2 * i + 1] = (v shr 8).toByte() }
-            srv.send(106, PbWriter().bytes(1, b))
+            if (streaming) srv.send(106, PbWriter().bytes(1, b))
+            else { pending.addLast(b); if (pending.size > 250) pending.removeFirst() }
             nFrames++
             val res = endpointer.feed(rms)
+            if (!streaming && endpointer.speechStarted && endpointer.voicedMs >= Endpointer.MIN_VOICED_MS) {
+                streaming = true
+                while (pending.isNotEmpty()) srv.send(106, PbWriter().bytes(1, pending.removeFirst()))
+            }
             if (res != Endpointer.Result.CONTINUE) {
-                Log.i(TAG, "turn audio: $res after ${nFrames * 80} ms, peak level %.3f, speech started=${endpointer.speechStarted}, threshold %.3f, noise floor %.3f".format(endpointer.peak, endpointer.threshold, endpointer.noiseFloor))
-                closeMic()
+                Log.i(TAG, "turn audio: $res after ${nFrames * 80} ms, peak level %.3f, speech started=${endpointer.speechStarted}, voiced ${endpointer.voicedMs} ms, threshold %.3f, noise floor %.3f".format(endpointer.peak, endpointer.threshold, endpointer.noiseFloor))
+                when (res) {
+                    Endpointer.Result.END_OF_SPEECH -> closeMic()
+                    // NO_SPEECH or NOISE: no speech reached Home Assistant; cancel the request so it does not run.
+                    else -> abortTurn(res.name)
+                }
             }
         }
         mic.add(streamer)
@@ -281,6 +326,7 @@ class VoiceSatellite(private val context: Context, private val scope: CoroutineS
                         if (m.data.isNotEmpty()) { speaking = true; player = player ?: TtsPlayer(); player.write(m.data) }
                         if (m.end) { player?.finish(); ttsDone = true; if (ended) break }
                     }
+                    is In.Cancelled -> { _ui.value = VoiceUi(idle()); return null }
                     else -> {}
                 }
             }
